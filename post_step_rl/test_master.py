@@ -35,3 +35,25 @@ class MasterTest(unittest.TestCase):
                                        torch.cat([ref.flatten(), other]), atol=0, rtol=0)
             self.assertTrue(torch.equal(p, ref.bfloat16()))
         self.assertFalse(torch.equal(p, torch.full_like(p, .02)))
+
+    def test_partition_resume_and_corruption(self):
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+        p = torch.nn.Parameter(torch.arange(19, dtype=torch.bfloat16))
+        a = MasterAdamW([p], 1e-4, chunk=3)
+        p.grad = torch.ones_like(p)
+        a.step()
+        q = torch.nn.Parameter(p.detach().clone())
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            state = a.save_parts(root, width=2)
+            self.assertEqual(len(state["parts"]), 4)
+            b = MasterAdamW([q], 1e-4, chunk=3)
+            b.load_parts(root, state)
+            q.grad = torch.ones_like(q)
+            a.step()
+            b.step()
+            torch.testing.assert_close(torch.cat(a.masters), torch.cat(b.masters), rtol=0, atol=0)
+            (root/"adam-000002.pt").write_bytes(b"broken")
+            with self.assertRaisesRegex(ValueError, "corrupt optimizer"):
+                b.load_parts(root, state)

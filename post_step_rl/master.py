@@ -62,3 +62,52 @@ class MasterAdamW:
                 raise ValueError("master and actor mismatch")
             dst.copy_(src)
         self.inner.load_state_dict(state["adam"])
+
+    def save_parts(self, root, width=24):
+        """Write bounded Adam partitions and finish every transfer before publication."""
+        from concurrent.futures import ThreadPoolExecutor
+        import io
+        import hashlib
+
+        if width < 1:
+            raise ValueError("partition width")
+        state = self.state_dict()
+        masters = state.pop("masters")
+        moments = state["adam"].pop("state")
+        if state["adam"]["param_groups"][0]["params"] != list(range(len(masters))):
+            raise ValueError("unexpected parameter order")
+
+        def write(i):
+            stop = min(len(masters), i + width)
+            stream = io.BytesIO()
+            torch.save((masters[i:stop], {j: moments[j] for j in range(i, stop) if j in moments}), stream)
+            buf = stream.getbuffer()
+            digest = hashlib.sha256(buf).hexdigest()
+            target = root / f"adam-{i:06d}.pt"
+            with target.open("xb") as dest:
+                if dest.write(buf) != len(buf):
+                    raise IOError("short write")
+            if target.stat().st_size != len(buf):
+                raise IOError("incomplete optimizer transfer")
+            return (i, stop, len(buf), digest)
+
+        with ThreadPoolExecutor(3) as pool:
+            state["parts"] = list(pool.map(write, range(0, len(masters), width)))
+        return state
+
+    def load_parts(self, root, state):
+        import io
+        import hashlib
+        masters, moments = [], {}
+        for i, stop, size, digest in state["parts"]:
+            if i != len(masters) or not i < stop <= len(self.masters):
+                raise ValueError("partition order")
+            buf = (root / f"adam-{i:06d}.pt").read_bytes()
+            if len(buf) != size or hashlib.sha256(buf).hexdigest() != digest:
+                raise ValueError("corrupt optimizer partition")
+            values, part = torch.load(io.BytesIO(buf), weights_only=True, map_location="cpu")
+            if len(values) != stop-i or any(not i <= j < stop for j in part):
+                raise ValueError("partition contents")
+            masters.extend(values)
+            moments.update(part)
+        self.load_state_dict(dict(state, masters=masters, adam=dict(state["adam"], state=moments)))

@@ -92,7 +92,8 @@ def save(policy, table, directory, index, protocol):
     state = dict(index=index, version=policy.version, tokens=policy.tokens,
                  count=dict(table.count), win=dict(table.win), protocol=protocol,
                  cpu=torch.get_rng_state(), cuda=torch.cuda.get_rng_state(),
-                 random=random.getstate(), optimizer=policy.opt.state_dict())
+                 random=random.getstate(), optimizer=(policy.opt.save_parts(directory)
+                     if isinstance(policy.opt, MasterAdamW) else policy.opt.state_dict()))
     torch.save(state, directory / "training.pt")
     (directory / "complete.json").write_text(json.dumps(
         dict(index=index, version=policy.version, tokens=policy.tokens, protocol=protocol)))
@@ -108,7 +109,10 @@ def resume(policy, table, directory, protocol):
         raise ValueError("checkpoint manifest mismatch")
     if canonical_protocol(state["protocol"]) != canonical_protocol(protocol):
         raise ValueError("checkpoint settings mismatch")
-    policy.opt.load_state_dict(state["optimizer"])
+    if "parts" in state["optimizer"]:
+        policy.opt.load_parts(directory, state["optimizer"])
+    else:
+        policy.opt.load_state_dict(state["optimizer"])
     policy.version = state["version"]
     policy.tokens = state["tokens"]
     table.count.update(state["count"])
