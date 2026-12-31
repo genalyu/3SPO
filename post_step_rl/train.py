@@ -44,6 +44,7 @@ def get_args():
     p.add_argument("--learning-rate", type=float, default=1e-6)
     p.add_argument("--fp32-master", action="store_true")
     p.add_argument("--parallel-trajectories", action="store_true")
+    p.add_argument("--reference-device", type=int, default=0)
     options(p)
     p.add_argument("--no-native-thinking", action="store_true")
     args = p.parse_args()
@@ -113,7 +114,12 @@ def main():
     args.output.mkdir(parents=True, exist_ok=False)
     (args.output / "protocol.json").write_text(json.dumps(protocol, sort_keys=True))
     tok, actor = load_model(args.resume or args.base)
-    _, reference = load_model(args.base)
+    if not 0 <= args.reference_device < torch.cuda.device_count():
+        raise ValueError("reference device is not visible")
+    with torch.cuda.device(args.reference_device):
+        _, reference = load_model(args.base)
+    if reference.device.index != args.reference_device:
+        raise RuntimeError("reference placement mismatch")
     optimizer = (MasterAdamW(actor.parameters(), args.learning_rate) if args.fp32_master else
                  torch.optim.AdamW(actor.parameters(), lr=args.learning_rate, weight_decay=0., foreach=False))
     policy = Recorder(tok, actor, reference, optimizer, react=args.react,

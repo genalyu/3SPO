@@ -92,7 +92,7 @@ class Policy:
         with torch.set_grad_enabled(self.reuse_scores):
             scores = score_rows(self.actor, full, layout, recompute=self.reuse_scores)
         group = Group(self.version, texts, full.cpu(), layout, scores.detach().cpu(),
-                      score_rows(self.reference, full, layout).cpu())
+                      score_rows(self.reference, full.to(self.reference.device), layout).cpu())
         if self.reuse_scores:
             self._cached = (group, scores)
         return group
@@ -122,7 +122,7 @@ class Policy:
             mask = torch.ones(1, n, dtype=torch.bool)
             result.append(Group(self.version, tuple(text), row.cpu(), mask,
                                 score_rows(self.actor, row, mask).cpu(),
-                                score_rows(self.reference, row, mask).cpu()))
+                                score_rows(self.reference, row.to(self.reference.device), mask).cpu()))
             self.tokens += p + n
         return result
 
@@ -150,4 +150,5 @@ class Policy:
         for group, rewards in groups:
             (self._loss(group, rewards) / len(groups)).backward()
         finish(self.opt)
+        self.opt.zero_grad(set_to_none=True)
         self.version += 1

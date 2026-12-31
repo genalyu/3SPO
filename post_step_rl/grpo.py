@@ -115,6 +115,7 @@ def train_group(game, task, policy, log, n=8, penalty=.1, method="grpo"):
             raise FloatingPointError("nonfinite trajectory loss")
         loss.backward()
     finish(policy.opt)
+    policy.opt.zero_grad(set_to_none=True)
     policy.version += 1
     log(dict(event="update", method=method, outcomes=outcomes, scores=scores.tolist(), advantages=adv.tolist(),
              lengths=list(map(len, invalid)), generation=total, version=policy.version))

@@ -46,6 +46,7 @@ class TestParallel(unittest.TestCase):
             row.setdefault("tokens", policy.tokens)
             records.append(row)
         self.assertEqual(train_group([Early(), Game()], "x", policy, log, n=2), 1)
+        self.assertIsNone(actor.logits.grad)
         self.assertEqual(calls, [2,1])
         self.assertEqual([r["tokens"] for r in records], [4,6,8,8])
         self.assertEqual([r["response_ids"] for r in records[:-1]], [[1,2],[2],[2]])
