@@ -36,6 +36,26 @@ def logprobs(model, ids, width):
         reduction="none").reshape_as(targets)
 
 
+def score_rows(model, ids, mask, *, recompute=False):
+    """Trim right padding while retaining the stop token and group layout."""
+    width = mask.shape[1]
+    prompt = ids.shape[1] - width
+    lengths = mask.sum(1).tolist()
+    if prompt < 1 or not lengths or min(lengths) < 1 or len(lengths) != len(ids):
+        raise ValueError("invalid response lengths")
+    if not torch.equal(mask, torch.arange(width, device=mask.device)[None, :] < mask.sum(1, keepdim=True)):
+        raise ValueError("response mask is not a prefix")
+    result = []
+    for row, n in zip(ids.split(1), lengths):
+        active = row[:, :prompt+n]
+        if recompute:
+            lp = checkpoint(logprobs, model, active, n, use_reentrant=False)
+        else:
+            lp = logprobs(model, active, n)
+        result.append(torch.nn.functional.pad(lp, (0, width-n)))
+    return torch.cat(result)
+
+
 class Policy:
     def __init__(self, tokenizer, actor, reference, optimizer, *, react=False, no_native_thinking=False):
         if actor is reference:
@@ -65,18 +85,15 @@ class Policy:
         mask = action_mask(tokens, stops)
         self.tokens += n * ids.size(1) + int(mask.sum())
         texts = tuple(self.tok.batch_decode(tokens, skip_special_tokens=True))
-        def score(model):
-            return torch.cat([logprobs(model, row, tokens.size(1)).cpu()
-                              for row in full.split(1)])
-        return Group(self.version, texts, full.cpu(), mask.cpu(),
-                     score(self.actor), score(self.reference))
+        layout = mask.cpu()
+        return Group(self.version, texts, full.cpu(), layout,
+                     score_rows(self.actor, full, layout).cpu(),
+                     score_rows(self.reference, full, layout).cpu())
 
     def _loss(self, group, rewards):
         device = self.actor.device
         ids = group.ids.to(device)
-        width = group.mask.size(1)
-        lp = torch.cat([checkpoint(logprobs, self.actor, row, width, use_reentrant=False)
-                        for row in ids.split(1)])
+        lp = score_rows(self.actor, ids, group.mask, recompute=True)
         loss = group_loss(lp, group.behavior.to(device), group.reference.to(device),
                           group.mask.to(device), rewards)
         if loss is None:

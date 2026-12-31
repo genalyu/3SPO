@@ -3,7 +3,7 @@ from types import SimpleNamespace
 
 import torch
 
-from .policy import Group, Policy, action_mask, logprobs
+from .policy import Group, Policy, action_mask, logprobs, score_rows
 
 
 class Tiny(torch.nn.Module):
@@ -73,3 +73,29 @@ class TestPolicy(unittest.TestCase):
         self.assertTrue(torch.allclose(actor.logits, torch.zeros(3), atol=1e-7))
         policy.learn_batch([(g, [1., 0.]), (g, [1., 0.])])
         self.assertTrue(torch.allclose(actor.logits, torch.tensor([-.05, .05, 0.]), atol=1e-6))
+
+    def test_padding_equivalence(self):
+        class Causal(torch.nn.Module):
+            def __init__(self):
+                super().__init__()
+                self.weights = torch.nn.Parameter(torch.arange(16.).view(4, 4) / 10)
+                self.sizes = []
+
+            def forward(self, input_ids, use_cache, logits_to_keep):
+                self.sizes.append((input_ids.shape[1], logits_to_keep))
+                values = self.weights[input_ids].cumsum(1)
+                return SimpleNamespace(logits=values[:, -logits_to_keep:])
+
+        model = Causal()
+        ids = torch.tensor([[1, 2, 3, 0, 0, 0], [2, 3, 1, 3, 0, 0], [1, 2, 1, 0, 1, 2]])
+        mask = action_mask(ids[:, 2:], [3])
+        full = logprobs(model, ids, 4)
+        reference = torch.autograd.grad(full[mask].sum(), model.weights)[0]
+        model.sizes.clear()
+        scores = score_rows(model, ids, mask, recompute=True)
+        self.assertEqual(model.sizes, [(2, 1), (3, 2), (5, 4)])
+        torch.testing.assert_close(scores[mask], full[mask])
+        self.assertEqual(scores[~mask].abs().sum().item(), 0)
+        torch.testing.assert_close(torch.autograd.grad(scores[mask].sum(), model.weights)[0], reference)
+        with self.assertRaises(ValueError):
+            score_rows(model, ids, mask.flip(1))
