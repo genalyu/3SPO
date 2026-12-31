@@ -8,18 +8,23 @@ from pathlib import Path
 from .alfworld import Game, games
 
 
-def prompt(initial, history, obs, choices):
+def prompt(initial, history, obs, choices, react=False):
     goal = initial.rsplit("Your task is to:", 1)[-1].strip()
     recent = history[-4:]
     context = "\n".join(f"Observation: {o}\nAction: {a}" for o, a in recent)
+    instruction = "Choose an admissible action for the current step and present it within <action> </action> tags."
+    if react:
+        instruction = ("You should first reason step-by-step about the current situation. "
+                       "This reasoning process MUST be enclosed within <think> </think> tags. "
+                       "Once you've finished your reasoning, you should choose an admissible action "
+                       "for current step and present it within <action> </action> tags.")
     return (
         f"You are an expert agent operating in the ALFRED Embodied Environment. Your task is to: {goal}\n"
         f"Prior to this step, you have already taken {len(history)} step(s). Below are the most recent "
         f"{len(recent)} observations and the corresponding actions you took:\n{context}\n"
         f"You are now at step {len(history)+1} and your current observation is:\n{obs}\n"
         f"Your admissible actions of the current situation are:\n[{', '.join(choices)}].\n"
-        "Now it's your turn to take an action. Choose an admissible action for the current step "
-        "and present it within <action> </action> tags."
+        f"Now it\'s your turn to take an action. {instruction}"
     )
 
 
@@ -28,10 +33,10 @@ def parse(text, choices):
     return matches[0] if len(matches) == 1 and matches[0] in choices else None
 
 
-def render(tokenizer, question):
+def render(tokenizer, question, react=False):
     return tokenizer.apply_chat_template(
         [{"role": "user", "content": question}], tokenize=False,
-        add_generation_prompt=True, enable_thinking=False,
+        add_generation_prompt=True, enable_thinking=react,
     )
 
 
@@ -49,9 +54,9 @@ def load_model(path):
     return tok, model
 
 
-def generate(tok, model, questions, temp):
+def generate(tok, model, questions, temp, react=False):
     import torch
-    enc = tok([render(tok, q) for q in questions], return_tensors="pt", padding=True,
+    enc = tok([render(tok, q, react) for q in questions], return_tensors="pt", padding=True,
               truncation=True, max_length=2048, add_special_tokens=False,
               return_token_type_ids=False).to(model.device)
     with torch.inference_mode():
@@ -62,7 +67,7 @@ def generate(tok, model, questions, temp):
                enc.attention_mask.sum(1).tolist(), sampled.ne(tok.pad_token_id).sum(1).tolist())
 
 
-def evaluate(tasks, generate_batch, output, batch_size, seed, split):
+def evaluate(tasks, generate_batch, output, batch_size, seed, split, react=False):
     pending = iter(tasks)
     active = []
     try:
@@ -78,7 +83,7 @@ def evaluate(tasks, generate_batch, output, batch_size, seed, split):
             if not active:
                 break
             choices = [sorted(x["game"].state.admissible_commands) for x in active]
-            questions = [prompt(x["initial"], x["history"], x["obs"], c) for x, c in zip(active, choices)]
+            questions = [prompt(x["initial"], x["history"], x["obs"], c, react) for x, c in zip(active, choices)]
             answers = list(generate_batch(questions))
             if len(answers) != len(active):
                 raise ValueError("Generation batch size mismatch")
@@ -93,7 +98,7 @@ def evaluate(tasks, generate_batch, output, batch_size, seed, split):
                 x["obs"] = obs
                 if done:
                     output.write(json.dumps(dict(task=x["key"], seed=seed, split=split, success=won,
-                                                 steps=x["steps"])) + "\n")
+                                                 react=react, steps=x["steps"])) + "\n")
                     output.flush()
                     x["game"].close()
                 else:
@@ -116,6 +121,7 @@ def main():
     p.add_argument("--limit", type=int)
     p.add_argument("--rank", type=int, default=0)
     p.add_argument("--world", type=int, default=1)
+    p.add_argument("--react", action="store_true")
     args = p.parse_args()
     if not 0 <= args.rank < args.world or args.batch <= 0:
         p.error("Invalid sharding or batch size")
@@ -129,7 +135,7 @@ def main():
     tok, model = load_model(args.model)
     print("loaded", len(tasks), flush=True)
     with args.output.open("x") as f:
-        evaluate(tasks, lambda q: generate(tok, model, q, .4), f, args.batch, args.seed, args.split)
+        evaluate(tasks, lambda q: generate(tok, model, q, .4, args.react), f, args.batch, args.seed, args.split, args.react)
     rows = [json.loads(line) for line in args.output.read_text().splitlines()]
     assert len(rows) == len(tasks) and {r["task"] for r in rows} == set(dict(tasks))
     print("episodes", len(rows), "steps", sum(len(r["steps"]) for r in rows),

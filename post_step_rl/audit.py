@@ -14,7 +14,7 @@ def check_row(row, game, task):
     observation = initial = game.reset(task)
     for step in row["steps"]:
         choices = sorted(game.state.admissible_commands)
-        if step["prompt"] != prompt(initial, history, observation, choices):
+        if step["prompt"] != prompt(initial, history, observation, choices, row.get("react", False)):
             raise ValueError("prompt mismatch")
         action = step["action"]
         if action is not None and action not in choices:
@@ -29,11 +29,13 @@ def check_row(row, game, task):
         raise ValueError("invalid terminal outcome")
 
 
-def audit(tasks, rows, split, seed, game):
+def audit(tasks, rows, split, seed, game, react=False):
     seen = {}
     steps = invalid = tokens = 0
     for row in rows:
         key = row["task"]
+        if row.get("react", False) != react:
+            raise ValueError("unexpected prompt mode")
         if (row["split"], row["seed"]) != (split, seed):
             raise ValueError("unexpected split or seed")
         if key not in tasks or key in seen:
@@ -49,7 +51,7 @@ def audit(tasks, rows, split, seed, game):
             tokens += s["prompt_tokens"] + s["generation_tokens"]
     if seen.keys() != tasks.keys() or not seen:
         raise ValueError("incomplete task set")
-    return dict(split=split, seed=seed, n=len(seen), wins=sum(seen.values()),
+    return dict(react=react, split=split, seed=seed, n=len(seen), wins=sum(seen.values()),
                 steps=steps, invalid=invalid, tokens=tokens, outcomes=seen)
 
 
@@ -60,6 +62,7 @@ def main():
     p.add_argument("--output", type=Path, required=True)
     p.add_argument("--split", choices=["valid_seen", "valid_unseen"], required=True)
     p.add_argument("--seed", type=int, required=True)
+    p.add_argument("--react", action="store_true")
     args = p.parse_args()
     tasks = games(args.root)[args.split]
     if len(tasks) != {"valid_seen": 140, "valid_unseen": 134}[args.split]:
@@ -73,7 +76,7 @@ def main():
 
     game = Game()
     try:
-        report = audit(tasks, records(), args.split, args.seed, game)
+        report = audit(tasks, records(), args.split, args.seed, game, args.react)
     finally:
         game.close()
     with args.output.open("x") as f:

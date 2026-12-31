@@ -4,7 +4,7 @@ import unittest
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from .evaluate import evaluate, parse
+from .evaluate import evaluate, parse, prompt
 
 
 class Fake:
@@ -22,6 +22,11 @@ class Fake:
 
 
 class TestEval(unittest.TestCase):
+    def test_prompt_modes(self):
+        example = ("task", [], "room", ["go"])
+        self.assertNotIn("<think>", prompt(*example))
+        self.assertIn("<think>", prompt(*example, react=True))
+
     def test_parse(self):
         allowed = ["look"]
         self.assertEqual(parse("<action> look </action>", allowed), "look")

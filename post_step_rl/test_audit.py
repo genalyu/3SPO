@@ -22,7 +22,7 @@ class TestAudit(unittest.TestCase):
         def run(rows):
             return audit({"one": 1}, rows, "valid_seen", 1, Stub())
         self.assertEqual(run([row])["tokens"], 8)
-        for rows in [[], [row, row], [dict(row, success=0)], [dict(row, seed=2)],
+        for rows in [[], [row, row], [dict(row, success=0)], [dict(row, seed=2)], [dict(row, react=True)],
                      [dict(row, steps=[dict(step, observation="other")])]]:
             with self.assertRaises(ValueError):
                 run(rows)
