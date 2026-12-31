@@ -54,10 +54,10 @@ def load_model(path):
     return tok, model
 
 
-def generate(tok, model, questions, temp, react=False):
+def generate(tok, model, questions, temp, react=False, *, max_prompt=2048):
     import torch
     enc = tok([render(tok, q, react) for q in questions], return_tensors="pt", padding=True,
-              truncation=True, max_length=2048, add_special_tokens=False,
+              truncation=True, max_length=max_prompt, add_special_tokens=False,
               return_token_type_ids=False).to(model.device)
     with torch.inference_mode():
         tokens = model.generate(**enc, max_new_tokens=512, do_sample=True, temperature=temp,
