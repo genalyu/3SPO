@@ -9,7 +9,7 @@ from pathlib import Path
 import torch
 
 from .alfworld import Game, games
-from .core import Table
+from .variants import options, from_args
 from .evaluate import load_model
 from .policy import Policy
 from .search import search
@@ -38,6 +38,7 @@ def get_args():
     p.add_argument("--resume", type=Path)
     p.add_argument("--max-groups", type=int, required=True)
     p.add_argument("--learning-rate", type=float, default=1e-6)
+    options(p)
     args = p.parse_args()
     if min(args.episodes, args.save_every, args.max_groups, args.learning_rate) <= 0:
         p.error("Positive training budgets and learning rate required")
@@ -90,6 +91,7 @@ def main():
     protocol = {k: v for k, v in vars(args).items() if k not in
                 ("root", "base", "output", "resume", "episodes", "save_every")}
     protocol["model_config"] = (args.base / "config.json").read_text()
+    table = from_args(args)
     tasks = games(args.root)["train"]
     if len(tasks) != 3553:
         raise ValueError("wrong training split")
@@ -101,7 +103,6 @@ def main():
     _, reference = load_model(args.base)
     optimizer = torch.optim.AdamW(actor.parameters(), lr=args.learning_rate, weight_decay=0., foreach=False)
     policy = Recorder(tok, actor, reference, optimizer, react=args.react)
-    table = Table()
     first = resume(policy, table, args.resume, protocol) if args.resume else 0
     if first >= args.episodes:
         raise ValueError("no new episodes")
