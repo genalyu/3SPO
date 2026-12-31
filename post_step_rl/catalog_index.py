@@ -44,9 +44,16 @@ def build(data, engine, jar, output):
         docs = Path(temp)/"resources"
         docs.mkdir()
         with (docs/"documents.jsonl").open("x") as stream:
+            ids, empty = [], []
             for item in items:
-                stream.write(json.dumps(document(item)) + chr(10))
+                doc = document(item)
+                if not doc["contents"].strip():
+                    empty.append(doc["id"])
+                else:
+                    ids.append(doc["id"])
+                stream.write(json.dumps(doc) + chr(10))
         del items
+        print("blank", len(empty), flush=True)
         index = Path(temp)/"indexes"
         subprocess.run(["java", "-Xmx24g", "-cp", str(jar), "io.anserini.index.IndexCollection",
                         "-collection", "JsonCollection", "-input", str(docs), "-index", str(index),
@@ -57,8 +64,13 @@ def build(data, engine, jar, output):
             autoclass("java.io.File")(str(index)).toPath())
         reader = autoclass("org.apache.lucene.index.DirectoryReader").open(directory)
         try:
-            if reader.numDocs() != count or reader.document(0).get("raw") is None:
+            if reader.numDocs() != len(ids) or reader.document(0).get("raw") is None:
                 raise ValueError("index mismatch")
+            fields = autoclass("java.util.HashSet")()
+            fields.add("id")
+            for i, expected in enumerate(ids):
+                if reader.document(i, fields).get("id") != expected:
+                    raise ValueError(f"unexpected index id at {i}")
         finally:
             reader.close()
             directory.close()
@@ -66,8 +78,8 @@ def build(data, engine, jar, output):
         shutil.copytree(index, output)
         if any((output/f.name).stat().st_size != f.stat().st_size for f in index.iterdir()):
             raise ValueError("incomplete index transfer")
-        (output.parent/"indexed.json").write_text(json.dumps(dict(products=count, jar=jar.name)))
-        print("indexed", count, flush=True)
+        (output.parent/"indexed.json").write_text(json.dumps(dict(products=count, blank_ids=empty, indexed=len(ids), jar=jar.name)))
+        print("indexed", len(ids), flush=True)
 
 
 if __name__ == "__main__":
