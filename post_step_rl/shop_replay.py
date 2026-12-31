@@ -33,6 +33,7 @@ def overlap_report(rows, manifest):
         raise ValueError("expected integer task IDs")
     rows = sorted(rows, key=lambda r: r["task"])
     report = summarize(rows, range(len(test)))
+    report["task_scores"] = [r["score"] for r in rows]
     report["shared_keys"] = len(shared)
     for flag, label in [(True, "shared"), (False, "unshared")]:
         ids = [i for i, key in enumerate(test) if (key in shared) == flag]
@@ -60,7 +61,7 @@ def audit(paths, seed, session, manifest, project, templates):
     if len(manifest["test"]) != 500 or len(manifest["train"]) != 11587:
         raise ValueError("wrong split size")
     report = overlap_report(rows, manifest)
-    return dict(seed=seed, inventory=manifest["sha256"], **report)
+    return dict(seed=seed, inventory=manifest["sha256"], world=len(paths), **report)
 
 
 def main():

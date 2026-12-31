@@ -38,3 +38,22 @@ class PairedTest(unittest.TestCase):
                        dict(outcomes={"x"+k:v for k,v in self.b[0]["outcomes"].items()})):
             with self.assertRaises(ValueError):
                 compare(self.a, [dict(self.b[0], **change)] + self.b[1:], self.seeds)
+
+    def test_shopping(self):
+        from .paired import shopping
+        def make(seed, score):
+            shared = dict(n=1, score=score, wins=0, success=0.)
+            other = dict(n=499, score=1., wins=499, success=1.)
+            return dict(seed=seed, inventory="digest", world=2, task_scores=[score]+[1.]*499,
+                        n=500, wins=499, success=499/500, score=(499+score)/500,
+                        shared=dict(tasks=[0], metrics=shared),
+                        unshared=dict(tasks=list(range(1,500)), metrics=other))
+        left = [make(s, .5) for s in self.seeds]
+        right = [make(s, .25) for s in reversed(self.seeds)]
+        result = shopping(left, right, self.seeds)["metrics"]
+        self.assertAlmostEqual(result["full_score"]["paired"]["mean"], .05)
+        self.assertEqual(result["full_success"]["differences"], [0.]*3)
+        self.assertEqual(result["shared_score"]["paired"]["mean"], 25.)
+        for change in (dict(world=1), dict(inventory="other"), dict(task_scores=[1.]*500)):
+            with self.assertRaises(ValueError):
+                shopping(left, [dict(right[0], **change)]+right[1:], self.seeds)
