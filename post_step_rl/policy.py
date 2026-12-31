@@ -1,0 +1,82 @@
+"""Text policy for single-device checks of online group updates."""
+
+from dataclasses import dataclass
+
+import torch
+from torch.utils.checkpoint import checkpoint
+from transformers import GenerationConfig
+
+from .evaluate import render
+from .update import update
+
+
+@dataclass(frozen=True)
+class Group:
+    version: int
+    texts: tuple
+    ids: torch.Tensor
+    mask: torch.Tensor
+    behavior: torch.Tensor
+    reference: torch.Tensor
+
+
+def action_mask(tokens, stops):
+    """Include the first stop and exclude subsequent padding."""
+    eos = torch.zeros_like(tokens, dtype=torch.bool)
+    for token in stops:
+        eos |= tokens.eq(token)
+    return (eos.long().cumsum(1) - eos.long()).eq(0)
+
+
+def logprobs(model, ids, width):
+    logits = model(input_ids=ids[:, :-1], use_cache=False, logits_to_keep=width).logits
+    targets = ids[:, -width:]
+    return -torch.nn.functional.cross_entropy(
+        logits.float().reshape(-1, logits.size(-1)), targets.reshape(-1),
+        reduction="none").reshape_as(targets)
+
+
+class Policy:
+    def __init__(self, tokenizer, actor, reference, optimizer):
+        if actor is reference:
+            raise ValueError("The reference must be an independent model")
+        self.tok = tokenizer
+        self.actor = actor.eval()
+        self.reference = reference.eval().requires_grad_(False)
+        self.opt = optimizer
+        self.version = 0
+        self.tokens = 0
+
+    @torch.no_grad()
+    def sample(self, question, n):
+        prompt = render(self.tok, question)
+        ids = self.tok(prompt, return_tensors="pt", add_special_tokens=False,
+                       truncation=True, max_length=2048).input_ids.to(self.actor.device)
+        stop = self.actor.generation_config.eos_token_id
+        stops = stop if isinstance(stop, list) else [stop]
+        config = GenerationConfig(do_sample=True, temperature=1., top_k=0, top_p=1.,
+                                  max_new_tokens=512, num_return_sequences=n,
+                                  pad_token_id=self.tok.pad_token_id, eos_token_id=stops)
+        full = self.actor.generate(input_ids=ids, attention_mask=torch.ones_like(ids),
+                                   generation_config=config, use_model_defaults=False)
+        tokens = full[:, ids.size(1):]
+        mask = action_mask(tokens, stops)
+        self.tokens += n * ids.size(1) + int(mask.sum())
+        texts = tuple(self.tok.batch_decode(tokens, skip_special_tokens=True))
+        def score(model):
+            return torch.cat([logprobs(model, row, tokens.size(1)).cpu()
+                              for row in full.split(1)])
+        return Group(self.version, texts, full.cpu(), mask.cpu(),
+                     score(self.actor), score(self.reference))
+
+    def learn(self, group, rewards):
+        device = self.actor.device
+        ids = group.ids.to(device)
+        width = group.mask.size(1)
+        lp = torch.cat([checkpoint(logprobs, self.actor, row, width, use_reentrant=False)
+                        for row in ids.split(1)])
+        done = update(self.opt, lp, group.behavior.to(device), group.reference.to(device),
+                      group.mask.to(device), rewards)
+        if not done:
+            raise ValueError("Unexpected skipped group")
+        self.version += 1
