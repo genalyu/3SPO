@@ -17,6 +17,9 @@ from .search import search
 
 
 class Recorder(Policy):
+    def synchronize(self):
+        torch.cuda.synchronize(self.actor.device)
+
     def sample(self, question, n):
         group = super().sample(question, n)
         self.latest = group

@@ -1,4 +1,5 @@
 """Budgeted depth-first interaction with explicit behavior-policy versions."""
+import time
 from dataclasses import dataclass
 
 from .core import restore
@@ -52,6 +53,7 @@ def search(game, task, table, policy, log, *, max_groups, mode="immediate",
             stats["wins"] += node.won
             log(dict(event="outcome", actions=node.actions, won=node.won))
             continue
+        started = time.perf_counter()
         n = table.size(node.states)
         if n == 0:
             stats["pruned"] += 1
@@ -90,7 +92,10 @@ def search(game, task, table, policy, log, *, max_groups, mode="immediate",
         order = sorted(range(n), key=rewards.__getitem__, reverse=True)
         chosen = order if backtrack else order[:1]
         stack.extend(children[i] for i in reversed(chosen))
-        log(dict(event="group", behavior=samples.version, after=policy.version,
+        if hasattr(policy, "synchronize"):
+            policy.synchronize()
+        log(dict(cardinality=len(choices), decision_seconds=time.perf_counter()-started,
+                 event="group", behavior=samples.version, after=policy.version,
                  prompt=question, prefix=node.actions, rewards=rewards, order=order,
                  actions=[c.actions[-1] for c in children],
                  observations=[c.states[-1] for c in children],

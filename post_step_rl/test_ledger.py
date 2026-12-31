@@ -1,4 +1,5 @@
 import unittest
+from .cost import summarize
 from .ledger import audit
 
 
@@ -16,6 +17,17 @@ class LedgerTest(unittest.TestCase):
             rows = [group, dict(common, event="outcome", won=1),
                     dict(common, event="boundary", stats=stats, version=1, pending=0, frontier=0)]
             self.assertEqual(audit(rows, final)["generation"], 3)
+            for count, key in [(1,"0-1"), (2,"2-5"), (5,"2-5"), (6,"6-10"),
+                               (10,"6-10"), (11,"11-20"), (20,"11-20"), (21,"21+")]:
+                timed = dict(group, cardinality=count, decision_seconds=.25, actions=["a","a"])
+                report = summarize([timed]+rows[1:], final)
+                self.assertEqual(report["totals"]["policy_tokens"], 9)
+                self.assertEqual(report["buckets"][key]["duplicate"], 1)
+                timed["actions"] = ["invalid action"] * 2
+                b = summarize([timed]+rows[1:], final)["buckets"][key]
+                self.assertEqual((b["invalid"], b["duplicate"]), (2, 0))
+                with self.assertRaises(ValueError):
+                    summarize([dict(timed, decision_seconds=float("nan"))]+rows[1:], final)
             for bad in (rows[:-1], rows[1:], [dict(group, tokens=8)] + rows[1:],
                         [dict(group, after=1-group["after"])] + rows[1:]):
                 with self.assertRaises(ValueError):
