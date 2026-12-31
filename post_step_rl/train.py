@@ -50,7 +50,10 @@ def get_args():
     p.add_argument("--task-statistics", action="store_true",
                    help="Ablation only: isolate observation statistics by training task")
     p.add_argument("--webshop", action="store_true")
+    p.add_argument("--branch-workers", type=int, default=0, choices=range(8))
     args = p.parse_args()
+    if args.branch_workers and (args.webshop or args.mode in ("grpo", "hgpo")):
+        p.error("branch workers require ALFWorld search")
     if args.webshop and args.react:
         p.error("WebShop uses its own templates and projection")
     if args.task_statistics and args.mode in ("grpo", "hgpo"):
@@ -111,6 +114,8 @@ def main():
     args = get_args()
     protocol = {k: v for k, v in vars(args).items() if k not in
                 ("root", "base", "output", "resume", "episodes", "save_every")}
+    if not args.branch_workers:
+        protocol.pop("branch_workers", None)
     if not args.task_statistics:
         protocol.pop("task_statistics", None)
     if args.mode in ("grpo", "hgpo"):
@@ -148,6 +153,9 @@ def main():
         raise ValueError("no new episodes")
     if not args.webshop:
         game = [Game() for _ in range(8)] if args.parallel_trajectories else Game()
+    if args.branch_workers:
+        from .branch_pool import BranchGame
+        game = BranchGame(args.branch_workers)
     start = time.monotonic()
     try:
         with (args.output / "events.jsonl").open("x") as events:
@@ -197,6 +205,8 @@ def main():
                     save(policy, table, args.output / f"step-{index+1}", index+1, protocol)
     finally:
         for env in (game if isinstance(game, list) else [game]):
+            if args.branch_workers:
+                env.shutdown()
             env.close()
 
 

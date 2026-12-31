@@ -97,8 +97,15 @@ def search(game, task, table, policy, log, *, max_groups, mode="immediate",
         if samples.version != policy.version or len(samples.texts) != n:
             raise RuntimeError("Stale or incomplete group")
         children = []
+        futures = None
+        if not shopping and hasattr(game, "siblings"):
+            actions = [parse(text, choices) or "invalid action" for text in samples.texts]
+            futures = game.siblings(task, node, choices, actions[1:])
+            if len(futures) != n - 1:
+                raise RuntimeError("missing sibling")
+            stats["replays"] += (n - 1) * len(node.actions)
         for i, text in enumerate(samples.texts):
-            if i:
+            if i and futures is None:
                 restore(game, task, node.actions, node.states)
                 stats["replays"] += len(node.actions)
                 if choices != sorted(game.state.admissible_commands):
@@ -108,7 +115,8 @@ def search(game, task, table, policy, log, *, max_groups, mode="immediate",
                 details["valid"].append(valid)
             else:
                 action = parse(text, choices) or "invalid action"
-            obs, won, done, info = game.step(action)
+            obs, won, done, info = (futures[i-1].result() if i and futures is not None
+                                    else game.step(action))
             if shopping:
                 details["scores"].append(info["task_score"])
                 details["ended"].append(info["terminal"])

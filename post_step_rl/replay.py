@@ -119,6 +119,7 @@ def main():
     p = argparse.ArgumentParser()
     for name in ("root", "tokenizer", "run", "manifest", "output"):
         p.add_argument(name, type=Path)
+    p.add_argument("--branch-workers", type=int, default=0, choices=range(8))
     args = p.parse_args()
     manifest = json.loads(args.manifest.read_text())
     protocol = manifest["protocol"]
@@ -126,12 +127,17 @@ def main():
     table = GateAudit(from_args(SimpleNamespace(**protocol)))
     tok = AutoTokenizer.from_pretrained(args.tokenizer, local_files_only=True)
     if protocol.get("webshop"):
+        require(not args.branch_workers, "ALFWorld workers only")
         from .shop_game import training
         tasks, game, digest = training(args.root)
         require(digest == protocol["inventory"], "shopping inventory")
     else:
         tasks = games(args.root)["train"]
-        game = Game()
+        if args.branch_workers:
+            from .branch_pool import BranchGame
+            game = BranchGame(args.branch_workers)
+        else:
+            game = Game()
     events = args.run / "events.jsonl"
     with events.open() as stream:
         totals = audit(map(json.loads, stream), manifest)
@@ -168,6 +174,8 @@ def main():
         with args.output.open("x") as dest:
             json.dump(dict(totals=totals, episodes=summaries), dest)
     finally:
+        if args.branch_workers:
+            game.shutdown()
         game.close()
 
 
