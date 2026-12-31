@@ -17,7 +17,7 @@ def audit(rows, final, previous=None):
     initial = previous or dict(index=0, tokens=0, version=0)
     episode, tokens, version = (initial[k] for k in ("index", "tokens", "version"))
     immediate = protocol["mode"] == "immediate"
-    require(immediate or protocol["mode"] == "delayed", "schedule")
+    require(immediate or protocol["mode"] in ("delayed", "batch"), "schedule")
     totals = dict(prompt=0, generation=0, groups=0, interactions=0, replays=0,
                   outcomes=0, wins=0, skipped=0, updates=0, discarded=0, pruned=0)
     task = None
@@ -55,6 +55,8 @@ def audit(rows, final, previous=None):
             counts["wins"] += row["won"]
         elif kind == "boundary":
             stats = row["stats"]
+            if protocol["mode"] == "batch":
+                counts["updates"] = int(counts["updates"] > 0)
             require(not row["pending"] and not row["frontier"], "interrupted")
             for k in ("pruned", "discarded"):
                 counts[k] = stats[k]

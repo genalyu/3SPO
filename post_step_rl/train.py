@@ -30,7 +30,7 @@ def get_args():
     p.add_argument("--seed", type=int, required=True)
     p.add_argument("--episodes", type=int, required=True)
     p.add_argument("--save-every", type=int, required=True)
-    p.add_argument("--mode", choices=["immediate", "delayed"], required=True)
+    p.add_argument("--mode", choices=["immediate", "delayed", "batch"], required=True)
     p.add_argument("--leaf-cap", type=int)
     p.add_argument("--no-backtrack", action="store_true")
     p.add_argument("--uniform", action="store_true")

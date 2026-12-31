@@ -23,7 +23,7 @@ def search(game, task, table, policy, log, *, max_groups, mode="immediate",
     A separately requested leaf cap ends a bounded search, records discarded
     branches, and flushes delayed updates. Use None for full DFS exhaustion.
     """
-    if mode not in ("immediate", "delayed") or max_groups < 1:
+    if mode not in ("immediate", "delayed", "batch") or max_groups < 1:
         raise ValueError("Invalid schedule")
     if max_outcomes is not None and max_outcomes <= 0:
         raise ValueError("Nonpositive outcome budget")
@@ -97,8 +97,15 @@ def search(game, task, table, policy, log, *, max_groups, mode="immediate",
                  terminal=[c.done for c in children], won=[c.won for c in children]))
         stats["groups"] += 1
     if not stack:
-        for samples, rewards in pending:
-            learn(samples, rewards)
+        if mode == "batch" and pending:
+            before = policy.version
+            policy.learn_batch(pending)
+            if policy.version != before + 1:
+                raise RuntimeError("expected a single episode update")
+            stats["updates"] += 1
+        else:
+            for samples, rewards in pending:
+                learn(samples, rewards)
         pending.clear()
     stats["complete"] = not stack and not stats["discarded"]
     stats["budget_end"] = bool(stats["discarded"])

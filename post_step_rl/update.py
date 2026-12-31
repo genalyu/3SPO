@@ -3,7 +3,7 @@
 import torch
 
 
-def update(opt, logp, behavior, reference, mask, rewards, clip=.2, beta=.01):
+def group_loss(logp, behavior, reference, mask, rewards, clip=.2, beta=.01):
     """Inputs are [candidate, token] log probabilities and a boolean action mask.
 
     Behavior probabilities must come from sampling. Reference is the frozen
@@ -15,7 +15,7 @@ def update(opt, logp, behavior, reference, mask, rewards, clip=.2, beta=.01):
     if r.shape != (len(logp),) or mask.dtype != torch.bool:
         raise ValueError("expected one reward per candidate and a boolean mask")
     if len(r) < 2 or r.max() == r.min():
-        return False
+        return None
     lengths = mask.sum(1)
     if (lengths == 0).any():
         raise ValueError("empty action")
@@ -30,9 +30,20 @@ def update(opt, logp, behavior, reference, mask, rewards, clip=.2, beta=.01):
     loss = ((beta * (z.expm1() - z) - surrogate) * mask).sum(1).div(lengths).mean()
     if not torch.isfinite(loss):
         raise FloatingPointError("nonfinite loss")
+    return loss
+
+
+def update(opt, logp, behavior, reference, mask, rewards, clip=.2, beta=.01):
+    loss = group_loss(logp, behavior, reference, mask, rewards, clip, beta)
+    if loss is None:
+        return False
     opt.zero_grad(set_to_none=True)
     loss.backward()
+    finish(opt)
+    return True
+
+
+def finish(opt):
     params = [p for group in opt.param_groups for p in group["params"] if p.grad is not None]
     torch.nn.utils.clip_grad_norm_(params, 1., error_if_nonfinite=True)
     opt.step()
-    return True

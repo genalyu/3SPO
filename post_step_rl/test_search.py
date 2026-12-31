@@ -32,6 +32,11 @@ class Policy:
         self.version += 1
 
 
+    def learn_batch(self, groups):
+        self.batch_size = len(groups)
+        self.version += 1
+
+
 class TestSearch(unittest.TestCase):
     def test_schedule(self):
         for mode, versions in [("immediate", [0, 1, 2]), ("delayed", [0, 0, 0])]:
@@ -68,3 +73,12 @@ class TestSearch(unittest.TestCase):
         self.assertFalse(stack or pending)
         self.assertEqual(p.versions, [0, 0])
         self.assertEqual(p.version, 2)
+
+    def test_single_step_episode(self):
+        p = Policy()
+        stats, stack, pending = search(Game(), "x", Table(g=2), p, lambda e: None,
+                                       max_groups=3, mode="batch", adaptive=False)
+        self.assertEqual(p.versions, [0, 0, 0])
+        self.assertEqual(p.batch_size, 3)
+        self.assertEqual(stats["updates"], 1)
+        self.assertFalse(stack or pending)

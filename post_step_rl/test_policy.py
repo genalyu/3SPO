@@ -61,3 +61,15 @@ class TestPolicy(unittest.TestCase):
         self.assertEqual(group.behavior.shape, (3, 2))
         self.assertTrue(group.mask.all())
         self.assertEqual(policy.tokens, 12)
+
+    def test_average_then_step(self):
+        actor = Tiny()
+        policy = Policy(None, actor, Tiny(), torch.optim.SGD(actor.parameters(), lr=.1))
+        ids = torch.tensor([[2, 1], [2, 0]])
+        probs = logprobs(actor, ids, 1).detach()
+        g = Group(0, ("a", "b"), ids, torch.ones_like(probs, dtype=torch.bool), probs, probs)
+        policy.learn_batch([(g, [0., 1.]), (g, [1., 0.])])
+        self.assertEqual(policy.version, 1)
+        self.assertTrue(torch.allclose(actor.logits, torch.zeros(3), atol=1e-7))
+        policy.learn_batch([(g, [1., 0.]), (g, [1., 0.])])
+        self.assertTrue(torch.allclose(actor.logits, torch.tensor([-.05, .05, 0.]), atol=1e-6))

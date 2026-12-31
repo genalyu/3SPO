@@ -7,7 +7,7 @@ from torch.utils.checkpoint import checkpoint
 from transformers import GenerationConfig
 
 from .evaluate import render
-from .update import update
+from .update import group_loss, finish
 
 
 @dataclass(frozen=True)
@@ -70,14 +70,27 @@ class Policy:
         return Group(self.version, texts, full.cpu(), mask.cpu(),
                      score(self.actor), score(self.reference))
 
-    def learn(self, group, rewards):
+    def _loss(self, group, rewards):
         device = self.actor.device
         ids = group.ids.to(device)
         width = group.mask.size(1)
         lp = torch.cat([checkpoint(logprobs, self.actor, row, width, use_reentrant=False)
                         for row in ids.split(1)])
-        done = update(self.opt, lp, group.behavior.to(device), group.reference.to(device),
-                      group.mask.to(device), rewards)
-        if not done:
+        loss = group_loss(lp, group.behavior.to(device), group.reference.to(device),
+                          group.mask.to(device), rewards)
+        if loss is None:
             raise ValueError("Unexpected skipped group")
+        return loss
+
+    def learn(self, group, rewards):
+        self.learn_batch([(group, rewards)])
+
+    def learn_batch(self, groups):
+        """Average group losses at one actor snapshot, clipping only after accumulation."""
+        if not groups:
+            raise ValueError("empty update")
+        self.opt.zero_grad(set_to_none=True)
+        for group, rewards in groups:
+            (self._loss(group, rewards) / len(groups)).backward()
+        finish(self.opt)
         self.version += 1
