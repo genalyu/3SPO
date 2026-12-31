@@ -21,6 +21,15 @@ class PairedTest(unittest.TestCase):
         self.assertAlmostEqual(r["paired"]["ci95"][1], 2.42069, places=4)
         self.assertAlmostEqual(summarize([1,2,3,4,5])["ci95"][1], 4.96324, places=4)
 
+    def test_environment_integer_flags(self):
+        for r in self.a:
+            r["outcomes"] = {k: int(v) for k, v in r["outcomes"].items()}
+        self.assertEqual(compare(self.a, self.b, self.seeds)["left"], [10, 20, 30])
+        for invalid in (2, 1.0, "1"):
+            self.a[0]["outcomes"]["0"] = invalid
+            with self.assertRaises(ValueError):
+                compare(self.a, self.b, self.seeds)
+
     def test_reject_bad_inputs(self):
         for bad in (self.b[:-1], self.b + self.b[:1]):
             with self.assertRaises(ValueError):

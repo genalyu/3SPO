@@ -34,7 +34,7 @@ def compare(left, right, seeds):
                 raise ValueError("incompatible split, prompt or task inventory")
             n = {"valid_seen": 140, "valid_unseen": 134}[r["split"]]
             if len(outcomes) != n or r["n"] != n or any(
-                    type(v) is not bool for v in outcomes.values()) or sum(outcomes.values()) != r["wins"]:
+                    type(v) not in (bool, int) or v not in (0, 1) for v in outcomes.values()) or sum(outcomes.values()) != r["wins"]:
                 raise ValueError("inconsistent audited counts")
             scores[seed] = 100 * r["wins"] / n
         if scores.keys() != expected:
