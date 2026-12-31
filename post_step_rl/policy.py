@@ -97,6 +97,35 @@ class Policy:
             self._cached = (group, scores)
         return group
 
+    @torch.no_grad()
+    def sample_many(self, questions):
+        """Generate one action per live trajectory, scoring only unpadded sequences."""
+        if self.reuse_scores or not questions or self.tok.padding_side != "left":
+            raise ValueError("need left-padded prompts and detached rollout scores")
+        enc = self.tok([render(self.tok, q, self.native_thinking) for q in questions],
+                       return_tensors="pt", padding=True, truncation=True, max_length=2048,
+                       add_special_tokens=False, return_token_type_ids=False)
+        ids = enc.input_ids.to(self.actor.device)
+        attention = enc.attention_mask.to(self.actor.device)
+        stop = self.actor.generation_config.eos_token_id
+        stops = stop if isinstance(stop, list) else [stop]
+        config = GenerationConfig(do_sample=True, temperature=1., top_k=0, top_p=1.,
+                                  max_new_tokens=512, num_return_sequences=1,
+                                  pad_token_id=self.tok.pad_token_id, eos_token_id=stops)
+        full = self.actor.generate(input_ids=ids, attention_mask=attention, generation_config=config)
+        tokens = full[:, ids.size(1):]
+        lengths = action_mask(tokens, stops).sum(1).tolist()
+        result = []
+        for i, (p, n) in enumerate(zip(attention.sum(1).tolist(), lengths)):
+            row = full[i:i+1, ids.size(1)-p:ids.size(1)+n].contiguous()
+            text = self.tok.batch_decode(row[:, -n:], skip_special_tokens=True)
+            mask = torch.ones(1, n, dtype=torch.bool)
+            result.append(Group(self.version, tuple(text), row.cpu(), mask,
+                                score_rows(self.actor, row, mask).cpu(),
+                                score_rows(self.reference, row, mask).cpu()))
+            self.tokens += p + n
+        return result
+
     def _loss(self, group, rewards):
         device = self.actor.device
         cached, self._cached = self._cached, None

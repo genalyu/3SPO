@@ -43,6 +43,7 @@ def get_args():
     p.add_argument("--max-groups", type=int, required=True)
     p.add_argument("--learning-rate", type=float, default=1e-6)
     p.add_argument("--fp32-master", action="store_true")
+    p.add_argument("--parallel-trajectories", action="store_true")
     options(p)
     p.add_argument("--no-native-thinking", action="store_true")
     args = p.parse_args()
@@ -52,6 +53,8 @@ def get_args():
         p.error("Positive training budgets and learning rate required")
     if args.mode in ("grpo", "hgpo") and (args.leaf_cap or args.no_backtrack or args.uniform):
         p.error("search switches are inapplicable to trajectory training")
+    if args.parallel_trajectories and args.mode not in ("grpo", "hgpo"):
+        p.error("parallel trajectories require GRPO or HGPO")
     return args
 
 
@@ -118,7 +121,7 @@ def main():
     first = resume(policy, table, args.resume, protocol) if args.resume else 0
     if first >= args.episodes:
         raise ValueError("no new episodes")
-    game = Game()
+    game = [Game() for _ in range(8)] if args.parallel_trajectories else Game()
     start = time.monotonic()
     try:
         with (args.output / "events.jsonl").open("x") as events:
@@ -129,7 +132,7 @@ def main():
 
                 def record(event):
                     nonlocal group_index
-                    event.update(task=key, episode=index, tokens=policy.tokens,
+                    event.update(task=key, episode=index, tokens=event.get("tokens", policy.tokens),
                                  elapsed=time.monotonic() - start)
                     if event["event"] in ("group", "failed_update"):
                         g = policy.latest
@@ -166,7 +169,8 @@ def main():
                 if (index+1) % args.save_every == 0 or index+1 == args.episodes:
                     save(policy, table, args.output / f"step-{index+1}", index+1, protocol)
     finally:
-        game.close()
+        for env in (game if isinstance(game, list) else [game]):
+            env.close()
 
 
 if __name__ == "__main__":
