@@ -129,7 +129,7 @@ def main():
                     nonlocal group_index
                     event.update(task=key, episode=index, tokens=policy.tokens,
                                  elapsed=time.monotonic() - start)
-                    if event["event"] == "group":
+                    if event["event"] in ("group", "failed_update"):
                         g = policy.latest
                         event.update(group=group_index,
                                      prompt_length=g.ids.shape[1]-g.mask.shape[1],
@@ -137,6 +137,7 @@ def main():
                                      behavior_lp=g.behavior.masked_select(g.mask).tolist(),
                                      reference_lp=g.reference.masked_select(g.mask).tolist(),
                                      response_ids=g.ids[:, -g.mask.shape[1]:].masked_select(g.mask).tolist())
+                    if event["event"] == "group":
                         group_index += 1
                         if group_index % 25 == 0:
                             print("progress", index+1, group_index, policy.version,

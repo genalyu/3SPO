@@ -86,7 +86,15 @@ def search(game, task, table, policy, log, *, max_groups, mode="immediate",
         if len(set(rewards)) < 2:
             stats["skipped"] += 1
         elif mode == "immediate":
-            learn(samples, rewards)
+            try:
+                learn(samples, rewards)
+            except Exception as exc:
+                log(dict(event="failed_update", error=type(exc).__name__,
+                         behavior=samples.version, prompt=question, prefix=node.actions,
+                         rewards=rewards, actions=[c.actions[-1] for c in children],
+                         observations=[c.states[-1] for c in children],
+                         terminal=[c.done for c in children], won=[c.won for c in children]))
+                raise
         else:
             pending.append((samples, rewards))
         order = sorted(range(n), key=rewards.__getitem__, reverse=True)
