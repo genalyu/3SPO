@@ -82,3 +82,20 @@ class TestTraining(unittest.TestCase):
             parent.write_text(json.dumps(dict(checkpoint(1), tokens=42)))
             with self.assertRaisesRegex(ValueError, "parent counters"):
                 list(chain(runs, checkpoint(2)))
+
+    def test_prior_episode_pruning(self):
+        from .replay import GateAudit
+        from .ledger import check_gates
+        raw = Table()
+        for i in range(10):
+            raw.record(("shared",), False)
+        shadow = GateAudit(raw)
+        shadow.begin("other")
+        self.assertEqual(shadow.size(("new",)), 8)
+        self.assertEqual(shadow.size(("new", "shared")), 0)
+        self.assertEqual(shadow.summary["only_other_history"], 1)
+        self.assertEqual(raw.count["shared"], 10)
+        stats = dict(groups=1, pruned=1)
+        check_gates(dict(shadow.summary), stats)
+        with self.assertRaises(ValueError):
+            check_gates(dict(shadow.summary, would_open_local=0), stats)

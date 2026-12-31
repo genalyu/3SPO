@@ -21,6 +21,16 @@ def canonical_protocol(protocol):
     return p
 
 
+def check_gates(gates, stats):
+    """Compare the actual gate to a shadow table reset for this episode only."""
+    require(all(type(v) is int and v >= 0 for v in gates.values()), "gate count")
+    require(gates["decisions"] == stats["groups"] + stats["pruned"], "gate visits")
+    require(gates["observed_closed"] == stats["pruned"], "closed gates")
+    require(gates["only_other_history"] <= gates["would_open_local"] <= stats["pruned"],
+            "prior history")
+    require(gates["would_close_local"] <= stats["groups"], "local closure")
+
+
 def audit(rows, final, previous=None):
     protocol = final["protocol"]
     if previous is not None:
@@ -74,6 +84,8 @@ def audit(rows, final, previous=None):
             counts["wins"] += row["won"]
         elif kind == "boundary":
             stats = row["stats"]
+            if "episode_gates" in row:
+                check_gates(row["episode_gates"], stats)
             if protocol["mode"] == "batch":
                 counts["updates"] = int(counts["updates"] > 0)
             require(not row["pending"] and not row["frontier"], "interrupted")

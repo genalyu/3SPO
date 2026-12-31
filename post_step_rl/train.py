@@ -34,6 +34,7 @@ def get_args():
     p.add_argument("--output", type=Path, required=True)
     p.add_argument("--seed", type=int, required=True)
     p.add_argument("--episodes", type=int, required=True)
+    p.add_argument("--save-at", nargs="+", type=int, default=[])
     p.add_argument("--save-every", type=int, required=True)
     p.add_argument("--mode", choices=["immediate", "delayed", "batch", "grpo", "hgpo"], required=True)
     p.add_argument("--leaf-cap", type=int)
@@ -53,6 +54,8 @@ def get_args():
     p.add_argument("--webshop", action="store_true")
     p.add_argument("--branch-workers", type=int, default=0, choices=range(8))
     args = p.parse_args()
+    if any(i <= 0 or i > args.episodes for i in args.save_at):
+        p.error("checkpoint index outside schedule")
     if args.branch_workers and (args.webshop or args.mode in ("grpo", "hgpo")):
         p.error("branch workers require ALFWorld search")
     if args.webshop and args.react:
@@ -117,7 +120,7 @@ def resume(policy, table, directory, protocol):
 def main():
     args = get_args()
     protocol = {k: v for k, v in vars(args).items() if k not in
-                ("root", "base", "output", "resume", "episodes", "save_every")}
+                ("root", "base", "output", "resume", "episodes", "save_every", "save_at")}
     if not args.branch_workers:
         protocol.pop("branch_workers", None)
     if not args.task_statistics:
@@ -193,21 +196,29 @@ def main():
                     from .grpo import train_group
                     wins = train_group(game, tasks[key], policy, record, method=args.mode)
                     print("trajectory", index+1, policy.version, wins, flush=True)
-                    if (index+1) % args.save_every == 0 or index+1 == args.episodes:
+                    if index+1 in args.save_at or (index+1) % args.save_every == 0 or index+1 == args.episodes:
                         save(policy, table, args.output / f"step-{index+1}", index+1, protocol)
                     continue
+                from .replay import GateAudit
+                observed = GateAudit(table)
+                observed.begin(key)
                 stats, stack, pending = search(
-                    game, tasks[key], table, policy, record, max_groups=args.max_groups,
+                    game, tasks[key], observed, policy, record, max_groups=args.max_groups,
                     max_outcomes=args.leaf_cap, mode=args.mode, backtrack=not args.no_backtrack,
                     adaptive=not args.uniform, react=args.react,
                     task_key=key if args.task_statistics else None)
+                if observed.summary["observed_closed"] != stats["pruned"]:
+                    raise ValueError("gate accounting mismatch")
                 record(dict(event="boundary", stats=stats, pending=len(pending),
+                            episode_gates=dict(observed.summary),
                             frontier=len(stack), version=policy.version))
                 if stack or pending:
                     raise RuntimeError("group cutoff interrupted episode; do not score as complete")
                 print("episode", index+1, "groups", group_index, "updates", policy.version,
-                      "tokens", policy.tokens, flush=True)
-                if (index+1) % args.save_every == 0 or index+1 == args.episodes:
+                      "tokens", policy.tokens, "wins", stats["wins"], "outcomes", stats["outcomes"],
+                      "pruned", stats["pruned"], "prior_only", observed.summary["only_other_history"],
+                      "local_open", observed.summary["would_open_local"], flush=True)
+                if index+1 in args.save_at or (index+1) % args.save_every == 0 or index+1 == args.episodes:
                     save(policy, table, args.output / f"step-{index+1}", index+1, protocol)
     finally:
         for env in (game if isinstance(game, list) else [game]):

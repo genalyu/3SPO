@@ -15,7 +15,7 @@ class GateAudit:
     """Observe actual visits without changing the shared policy or DFS ordering."""
     def __init__(self, shared):
         self.shared = shared
-        self.g = shared.g
+        self.g, self.x, self.z = shared.g, shared.x, shared.z
         self.count = Counter()
         self.win = Counter()
         self.task = None
@@ -102,14 +102,18 @@ def replay_episode(game, task, table, rows, decode, protocol, version=0):
         elif row["event"] == "outcome":
             counter["at_horizon"] += len(row["actions"]) == (30 if protocol.get("webshop") else 50)
 
+    episode = GateAudit(table)
+    episode.begin(getattr(table, "task", None) or "current")
     stats, stack, pending = search(
-        game, task, table, policy, compare, max_groups=protocol["max_groups"],
+        game, task, episode, policy, compare, max_groups=protocol["max_groups"],
         mode=protocol["mode"], backtrack=not protocol["no_backtrack"],
         adaptive=not protocol["uniform"], max_outcomes=protocol["leaf_cap"],
         react=protocol["react"], task_key=table.task if protocol.get("task_statistics") else None)
     require(not stack and not pending, "incomplete search")
     boundary = next(policy.rows)
     require(boundary["event"] == "boundary" and boundary["stats"] == stats, "boundary")
+    if "episode_gates" in boundary:
+        require(boundary["episode_gates"] == dict(episode.summary), "episode gates")
     require(boundary["version"] == policy.version, "update count")
     return dict(stats, **counter), policy.version
 
