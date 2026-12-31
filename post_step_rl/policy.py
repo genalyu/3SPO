@@ -58,7 +58,7 @@ class Policy:
                                   max_new_tokens=512, num_return_sequences=n,
                                   pad_token_id=self.tok.pad_token_id, eos_token_id=stops)
         full = self.actor.generate(input_ids=ids, attention_mask=torch.ones_like(ids),
-                                   generation_config=config, use_model_defaults=False)
+                                   generation_config=config)
         tokens = full[:, ids.size(1):]
         mask = action_mask(tokens, stops)
         self.tokens += n * ids.size(1) + int(mask.sum())
