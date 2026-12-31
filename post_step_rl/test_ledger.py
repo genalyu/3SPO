@@ -28,6 +28,16 @@ class LedgerTest(unittest.TestCase):
                 self.assertEqual((b["invalid"], b["duplicate"]), (2, 0))
                 with self.assertRaises(ValueError):
                     summarize([dict(timed, decision_seconds=float("nan"))]+rows[1:], final)
+            shop = dict(final, protocol=dict(final["protocol"], webshop=True))
+            sampled = dict(group, valid=[True,True], scores=[.4,1.], ended=[True,True],
+                           actions=["search[x]", "search[y]"], cardinality=1, decision_seconds=.2)
+            timed_rows = [sampled, rows[1], dict(rows[2], episode_seconds=2.)]
+            report = summarize(timed_rows, shop)
+            self.assertEqual(report["buckets"]["controls-0-1"]["distinct"], 2)
+            self.assertEqual(report["totals"]["updates_per_hour"], 1800.)
+            self.assertNotIn("training_seconds", summarize([sampled]+rows[1:], shop)["totals"])
+            with self.assertRaises(ValueError):
+                summarize(timed_rows, final)
             for bad in (rows[:-1], rows[1:], [dict(group, tokens=8)] + rows[1:],
                         [dict(group, after=1-group["after"])] + rows[1:]):
                 with self.assertRaises(ValueError):

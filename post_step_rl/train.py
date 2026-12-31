@@ -85,6 +85,7 @@ def schedule(keys, seed, episodes):
 
 
 def save(policy, table, directory, index, protocol):
+    started = time.monotonic()
     directory.mkdir()
     policy.actor.save_pretrained(directory)
     policy.tok.save_pretrained(directory)
@@ -95,6 +96,7 @@ def save(policy, table, directory, index, protocol):
     torch.save(state, directory / "training.pt")
     (directory / "complete.json").write_text(json.dumps(
         dict(index=index, version=policy.version, tokens=policy.tokens, protocol=protocol)))
+    print("checkpoint", index, "write_seconds", round(time.monotonic()-started, 3), flush=True)
 
 
 def resume(policy, table, directory, protocol):
@@ -171,10 +173,14 @@ def main():
             for index, key in schedule(tasks, args.seed, args.episodes):
                 if index < first:
                     continue
+                episode_start = time.monotonic()
                 group_index = 0
 
                 def record(event):
                     nonlocal group_index
+                    if event["event"] in ("boundary", "update"):
+                        policy.synchronize()
+                        event["episode_seconds"] = time.monotonic() - episode_start
                     event.update(task=key, episode=index, tokens=event.get("tokens", policy.tokens),
                                  elapsed=time.monotonic() - start)
                     if event["event"] in ("group", "failed_update"):
