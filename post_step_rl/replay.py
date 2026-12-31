@@ -11,6 +11,47 @@ from .search import search
 from .variants import from_args
 
 
+class GateAudit:
+    """Observe actual visits without changing the shared policy or DFS ordering."""
+    def __init__(self, shared):
+        self.shared = shared
+        self.g = shared.g
+        self.count = Counter()
+        self.win = Counter()
+        self.task = None
+
+    def begin(self, task):
+        self.task = task
+        self.summary = Counter(only_other_history=0, would_open_local=0,
+                               would_close_local=0, observed_closed=0, decisions=0)
+
+    def record(self, path, won):
+        self.shared.record(path, won)
+        for s in set(path):
+            key = (self.task, s)
+            self.count[key] += 1
+            self.win[key] += int(won)
+
+    def rewards(self, path, children):
+        return self.shared.rewards(path, children)
+
+    def size(self, path):
+        if self.task is None:
+            raise ValueError("missing task")
+        actual = self.shared.size(path)
+        key = (self.task, path[-1])
+        n, w = self.count[key], self.win[key]
+        local_closed = n - w >= self.shared.x and w/(n+1e-8) <= self.shared.z
+        self.summary["decisions"] += 1
+        if not actual:
+            self.summary["observed_closed"] += 1
+            self.summary["only_other_history"] += n == 0
+            self.summary["would_open_local"] += not local_closed
+        elif local_closed:
+            self.summary["would_close_local"] += 1
+        return actual
+
+
 class RecordedPolicy:
     def __init__(self, rows, decode, version=0):
         self.rows = iter(rows)
@@ -81,7 +122,7 @@ def main():
     manifest = json.loads(args.manifest.read_text())
     protocol = manifest["protocol"]
     require(not protocol.get("resume"), "full history required")
-    table = from_args(SimpleNamespace(**protocol))
+    table = GateAudit(from_args(SimpleNamespace(**protocol)))
     tok = AutoTokenizer.from_pretrained(args.tokenizer, local_files_only=True)
     tasks = games(args.root)["train"]
     events = args.run / "events.jsonl"
@@ -105,10 +146,16 @@ def main():
                         yield row
                         if row["event"] == "boundary":
                             return
+                table.begin(key)
                 summary, version = replay_episode(
                     game, tasks[key], table, checked(),
                     lambda ids: tok.decode(ids, skip_special_tokens=True), protocol, version)
-                summaries.append(dict(task=key, **summary))
+                gates = table.summary
+                require(gates["observed_closed"] == summary["pruned"], "gate mismatch")
+                require(gates["decisions"] == summary["groups"] + summary["pruned"], "visits")
+                summaries.append(dict(task=key, gates=dict(gates), **summary))
+                print("gates", i, gates["observed_closed"], gates["only_other_history"],
+                      gates["would_open_local"], gates["would_close_local"], flush=True)
                 print("replayed", i, *[summary[k] for k in ("groups", "outcomes", "wins",
                       "invalid", "duplicates", "at_horizon", "pruned")], flush=True)
             require(next(rows, None) is None and version == manifest["version"], "trailing events")

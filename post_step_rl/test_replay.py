@@ -33,3 +33,21 @@ class TestReplay(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     replay()
                 rows[0][field] = old
+
+    def test_cross_task_pruning(self):
+        from .replay import GateAudit
+        table = GateAudit(Table(x=2))
+        table.begin("first")
+        table.record(["shared","shared"], False)
+        self.assertGreater(table.size(["shared"]), 0)
+        table.record(["shared"], False)
+        self.assertEqual(table.size(["shared"]), 0)
+        self.assertEqual(table.summary["would_open_local"], 0)
+        table.begin("second")
+        self.assertEqual(table.size(["shared"]), 0)
+        self.assertEqual(table.summary["only_other_history"], 1)
+        self.assertEqual(table.summary["would_open_local"], 1)
+        table.record(["shared"], True)
+        table.begin("first")
+        self.assertGreater(table.size(["shared"]), 0)
+        self.assertEqual(table.summary["would_close_local"], 1)
