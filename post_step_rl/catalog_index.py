@@ -66,10 +66,8 @@ def build(data, engine, jar, output):
         try:
             if reader.numDocs() != len(ids) or reader.document(0).get("raw") is None:
                 raise ValueError("index mismatch")
-            fields = autoclass("java.util.HashSet")()
-            fields.add("id")
             for i, expected in enumerate(ids):
-                if reader.document(i, fields).get("id") != expected:
+                if reader.document(i).get("id") != expected:
                     raise ValueError(f"unexpected index id at {i}")
         finally:
             reader.close()
