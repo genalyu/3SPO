@@ -23,6 +23,24 @@ def verify(row, session, project, templates):
         raise ValueError(f"transition mismatch on {task}")
 
 
+def overlap_report(rows, manifest):
+    """Keep the official test set intact and stratify by instruction-product identity."""
+    test, train = manifest["test"], set(manifest["train"])
+    shared = set(test) & train
+    if len(shared) != manifest["shared_keys"]:
+        raise ValueError("overlap count mismatch")
+    if any(type(row["task"]) is not int for row in rows):
+        raise ValueError("expected integer task IDs")
+    rows = sorted(rows, key=lambda r: r["task"])
+    report = summarize(rows, range(len(test)))
+    report["shared_keys"] = len(shared)
+    for flag, label in [(True, "shared"), (False, "unshared")]:
+        ids = [i for i, key in enumerate(test) if (key in shared) == flag]
+        subset = [rows[i] for i in ids]
+        report[label] = dict(tasks=ids, metrics=summarize(subset, ids) if ids else None)
+    return report
+
+
 def audit(paths, seed, session, manifest, project, templates):
     rows = []
     for rank, path in enumerate(paths):
@@ -39,7 +57,9 @@ def audit(paths, seed, session, manifest, project, templates):
                 raise ValueError("shard identity mismatch")
             verify(row, session, project, templates)
         rows.extend(part)
-    report = summarize(sorted(rows, key=lambda r: r["task"]), range(500))
+    if len(manifest["test"]) != 500 or len(manifest["train"]) != 11587:
+        raise ValueError("wrong split size")
+    report = overlap_report(rows, manifest)
     return dict(seed=seed, inventory=manifest["sha256"], **report)
 
 
