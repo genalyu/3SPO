@@ -9,6 +9,7 @@ from pathlib import Path
 import torch
 
 from .alfworld import Game, games
+from .ledger import canonical_protocol
 from .variants import options, from_args
 from .evaluate import load_model
 from .policy import Policy
@@ -97,7 +98,10 @@ def resume(policy, table, directory, protocol):
     if not (directory / "complete.json").is_file():
         raise ValueError("incomplete checkpoint")
     state = torch.load(directory / "training.pt", weights_only=True, map_location="cpu")
-    if state["protocol"] != protocol:
+    manifest = json.loads((directory / "complete.json").read_text())
+    if any(manifest[k] != state[k] for k in ("index", "tokens", "version", "protocol")):
+        raise ValueError("checkpoint manifest mismatch")
+    if canonical_protocol(state["protocol"]) != canonical_protocol(protocol):
         raise ValueError("checkpoint settings mismatch")
     policy.opt.load_state_dict(state["optimizer"])
     policy.version = state["version"]
@@ -149,6 +153,8 @@ def main():
                       max_prompt=4096 if args.webshop else 2048,
                       no_native_thinking=args.no_native_thinking, reuse_scores=args.mode == "immediate")
     first = resume(policy, table, args.resume, protocol) if args.resume else 0
+    if args.resume:
+        (args.output / "previous.json").write_text((args.resume / "complete.json").read_text())
     if first >= args.episodes:
         raise ValueError("no new episodes")
     if not args.webshop:

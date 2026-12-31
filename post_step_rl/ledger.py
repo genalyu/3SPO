@@ -10,10 +10,21 @@ def require(ok, label):
         raise ValueError(label)
 
 
+def canonical_protocol(protocol):
+    """Only migrate missing legacy search defaults and CPU scheduling metadata."""
+    p = dict(protocol)
+    if p.get("mode") in ("immediate", "delayed", "batch") and not p.get("webshop"):
+        p.setdefault("parallel_trajectories", False)
+        p.setdefault("reference_device", 0)
+        workers = p.pop("branch_workers", 0)
+        require(type(workers) is int and 0 <= workers <= 7, "invalid branch workers")
+    return p
+
+
 def audit(rows, final, previous=None):
     protocol = final["protocol"]
     if previous is not None:
-        require(previous["protocol"] == protocol, "protocol changed")
+        require(canonical_protocol(previous["protocol"]) == canonical_protocol(protocol), "protocol changed")
     initial = previous or dict(index=0, tokens=0, version=0)
     episode, tokens, version = (initial[k] for k in ("index", "tokens", "version"))
     immediate = protocol["mode"] == "immediate"
@@ -89,6 +100,41 @@ def audit(rows, final, previous=None):
     require((episode, tokens, version) == tuple(final[k] for k in
             ("index", "tokens", "version")), "checkpoint mismatch")
     return totals
+
+
+def chain(runs, final):
+    """Stream full search history and verify each resume boundary, oldest first."""
+    if not runs:
+        raise ValueError("empty run list")
+    episode = version = tokens = 0
+    protocol = canonical_protocol(final["protocol"])
+    for i, run in enumerate(runs):
+        previous = run / "previous.json"
+        require(previous.exists() == bool(i), "missing or unexpected parent")
+        require(canonical_protocol(json.loads((run / "protocol.json").read_text())) == protocol,
+                "run protocol")
+        if i:
+            manifest = json.loads(previous.read_text())
+            require(canonical_protocol(manifest["protocol"]) == protocol, "parent protocol")
+            require((episode, version, tokens) == tuple(manifest[k] for k in
+                    ("index", "version", "tokens")), "parent counters")
+            saved = runs[i-1] / f"step-{episode}" / "complete.json"
+            require(json.loads(saved.read_text()) == manifest, "parent manifest")
+        start = episode
+        stop = (json.loads((runs[i+1] / "previous.json").read_text())["index"]
+                if i+1 < len(runs) else final["index"])
+        require(start < stop <= final["index"], "segment bounds")
+        with (run / "events.jsonl").open() as stream:
+            for line in stream:
+                row = json.loads(line)
+                require(row["episode"] == episode, "history gap")
+                yield row
+                if row["event"] == "boundary":
+                    episode += 1
+                    version, tokens = row["version"], row["tokens"]
+                    if episode == stop:
+                        break
+        require(episode == stop, "short history")
 
 
 if __name__ == "__main__":

@@ -6,7 +6,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 from .alfworld import Game, games
-from .ledger import audit, require
+from .ledger import audit, require, chain
 from .search import search
 from .variants import from_args
 
@@ -119,6 +119,8 @@ def main():
     p = argparse.ArgumentParser()
     for name in ("root", "tokenizer", "run", "manifest", "output"):
         p.add_argument(name, type=Path)
+    p.add_argument("--parent", action="append", type=Path, default=[],
+                   help="previous run directories in chronological order")
     p.add_argument("--branch-workers", type=int, default=0, choices=range(8))
     args = p.parse_args()
     manifest = json.loads(args.manifest.read_text())
@@ -138,15 +140,14 @@ def main():
             game = BranchGame(args.branch_workers)
         else:
             game = Game()
-    events = args.run / "events.jsonl"
-    with events.open() as stream:
-        totals = audit(map(json.loads, stream), manifest)
+    runs = args.parent + [args.run]
+    totals = audit(chain(runs, manifest), manifest)
     try:
         import random
         rng, keys = random.Random(protocol["seed"]), sorted(tasks)
         version, summaries = 0, []
-        with events.open() as stream:
-            rows = iter(map(json.loads, stream))
+        from contextlib import closing
+        with closing(chain(runs, manifest)) as rows:
             for i in range(manifest["index"]):
                 if i % len(keys) == 0:
                     rng.shuffle(keys)

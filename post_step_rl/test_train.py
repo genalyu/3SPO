@@ -1,3 +1,4 @@
+import json
 import tempfile
 import unittest
 from pathlib import Path
@@ -11,6 +12,18 @@ from .train import resume, save, schedule
 
 
 class TestTraining(unittest.TestCase):
+    def test_legacy_settings(self):
+        from .ledger import canonical_protocol as canon
+        old = dict(mode="immediate", seed=42)
+        new = dict(old, parallel_trajectories=False, reference_device=0, branch_workers=7)
+        self.assertEqual(canon(old), canon(new))
+        for field, value in (("seed", 43), ("task_statistics", True),
+                             ("reference_device", 1), ("mode", "delayed")):
+            self.assertNotEqual(canon(old), canon(dict(new, **{field:value})))
+        self.assertNotEqual(canon(dict(mode="hgpo")), canon(dict(mode="hgpo", win_reward=10)))
+        with self.assertRaises(ValueError):
+            canon(dict(new, branch_workers=9))
+
     def test_schedule(self):
         keys = list(range(6))
         a = list(schedule(keys, 42, 12))
@@ -40,3 +53,32 @@ class TestTraining(unittest.TestCase):
             self.assertEqual(target.count["x"], 1)
             self.assertEqual(p.version, 7)
             self.assertEqual(p.opt.state[a]["step"], 1)
+
+            manifest = json.loads((path / "complete.json").read_text())
+            manifest["tokens"] += 1
+            (path / "complete.json").write_text(json.dumps(manifest))
+            with self.assertRaisesRegex(ValueError, "manifest mismatch"):
+                resume(p, Table(), path, {"seed": 42})
+
+    def test_history(self):
+        from .ledger import chain
+        protocol = dict(mode="immediate", seed=42)
+        def checkpoint(i):
+            return dict(protocol=protocol, index=i, tokens=20*i, version=i)
+        with tempfile.TemporaryDirectory() as d:
+            runs = [Path(d)/n for n in ("a", "b")]
+            for i, root in enumerate(runs):
+                root.mkdir()
+                (root / "protocol.json").write_text(json.dumps(protocol))
+                row = dict(episode=i, event="boundary", version=i+1, tokens=20*(i+1))
+                (root / "events.jsonl").write_text(json.dumps(row)+"\n")
+            (runs[0]/"step-1").mkdir()
+            (runs[0]/"step-1"/"complete.json").write_text(json.dumps(checkpoint(1)))
+            with (runs[0]/"events.jsonl").open("a") as stream:
+                stream.write("interrupted tail")
+            parent = runs[1]/"previous.json"
+            parent.write_text(json.dumps(checkpoint(1)))
+            self.assertEqual([r["episode"] for r in chain(runs, checkpoint(2))], [0,1])
+            parent.write_text(json.dumps(dict(checkpoint(1), tokens=42)))
+            with self.assertRaisesRegex(ValueError, "parent counters"):
+                list(chain(runs, checkpoint(2)))
