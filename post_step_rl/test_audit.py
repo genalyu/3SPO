@@ -1,7 +1,7 @@
 import unittest
 from types import SimpleNamespace
 
-from .audit import audit
+from .audit import audit, shard_records
 from .evaluate import prompt
 
 
@@ -25,6 +25,10 @@ class TestAudit(unittest.TestCase):
         self.assertEqual(run([row])["answers_checked"], 0)
         raw = dict(step, answer="<action>go</action>")
         self.assertEqual(run([dict(row, steps=[raw])])["answers_checked"], 1)
+        for field, value in [("prompt_tokens", 2049), ("generation_tokens", 513),
+                             ("prompt_tokens", True), ("generation_tokens", 0)]:
+            with self.assertRaises(ValueError):
+                run([dict(row, steps=[dict(raw, **{field:value})])])
         for answer in ("", "<action>unavailable</action>", raw["answer"] * 2):
             with self.assertRaises(ValueError):
                 run([dict(row, steps=[dict(raw, answer=answer)])])
@@ -37,3 +41,20 @@ class TestAudit(unittest.TestCase):
                      [dict(row, steps=[dict(step, observation="other")])]]:
             with self.assertRaises(ValueError):
                 run(rows)
+
+    def test_interleaved_shards(self):
+        import io
+        import json
+        def source(*rows):
+            content = "".join(json.dumps(r)+"\n" for r in rows).encode()
+            return SimpleNamespace(open=lambda mode: io.BytesIO(content))
+        a, b, c = [dict(task=k) for k in "abc"]
+        keys = dict.fromkeys("abc")
+        meta = []
+        valid = [source(c, a), source(dict(b, rank=1, world=2, sampling_seed=43))]
+        self.assertEqual([r["task"] for r in shard_records(keys, valid, 42, meta)], list("cab"))
+        self.assertEqual([r["n"] for r in meta], [2,1])
+        for files in (valid[::-1], [source(a), source(b)], [source(a,c,c),source(b)],
+                      [source(a,c),source(dict(b, rank=1, world=2, sampling_seed=42))]):
+            with self.assertRaises(ValueError):
+                list(shard_records(keys, files, 42, []))

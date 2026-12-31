@@ -1,5 +1,6 @@
 """Validate complete ALFWorld evaluation records and summarize by split and seed."""
 import argparse
+import hashlib
 import json
 from pathlib import Path
 
@@ -13,6 +14,9 @@ def check_row(row, game, task):
     history = []
     observation = initial = game.reset(task)
     for step in row["steps"]:
+        for key, limit in (("prompt_tokens", 2048), ("generation_tokens", 512)):
+            if type(step[key]) is not int or not 1 <= step[key] <= limit:
+                raise ValueError("invalid token count")
         choices = sorted(game.state.admissible_commands)
         if step["prompt"] != prompt(initial, history, observation, choices, row.get("react", False)):
             raise ValueError("prompt mismatch")
@@ -68,6 +72,32 @@ def audit(tasks, rows, split, seed, game, react=False, no_native_thinking=False)
                 steps=steps, invalid=invalid, tokens=tokens, outcomes=seen)
 
 
+def shard_records(tasks, files, seed, metadata):
+    """Reconstruct original strided assignment even for records predating rank fields."""
+    keys, world = list(tasks), len(files)
+    if not 1 <= world <= len(keys):
+        raise ValueError("invalid shard count")
+    for rank, path in enumerate(files):
+        expected = set(keys[rank::world])
+        digest = hashlib.sha256()
+        with path.open("rb") as stream:
+            for line in stream:
+                digest.update(line)
+                row = json.loads(line)
+                if row["task"] not in expected:
+                    raise ValueError(f"wrong or duplicate task in shard {rank}")
+                expected.remove(row["task"])
+                if any(k in row for k in ("rank", "world", "sampling_seed")):
+                    if (row.get("rank"), row.get("world"), row.get("sampling_seed")) != (
+                            rank, world, seed+rank):
+                        raise ValueError("shard metadata mismatch")
+                yield row
+        if expected:
+            raise ValueError(f"missing tasks in shard {rank}")
+        metadata.append(dict(rank=rank, world=world, sampling_seed=seed+rank,
+                             n=len(keys[rank::world]), sha256=digest.hexdigest()))
+
+
 def main():
     p = argparse.ArgumentParser()
     p.add_argument("root", type=Path)
@@ -85,19 +115,15 @@ def main():
     if len(tasks) != {"valid_seen": 140, "valid_unseen": 134}[args.split]:
         raise ValueError("wrong task count")
 
-    def records():
-        for path in args.files:
-            with path.open() as stream:
-                for line in stream:
-                    yield json.loads(line)
-
+    metadata = []
     game = Game()
     try:
-        report = audit(tasks, records(), args.split, args.seed, game, args.react, args.no_native_thinking)
+        report = audit(tasks, shard_records(tasks, args.files, args.seed, metadata), args.split, args.seed, game, args.react, args.no_native_thinking)
     finally:
         game.close()
     if not args.legacy_no_answers and report["answers_checked"] != report["steps"]:
         raise ValueError("missing raw answers")
+    report["shards"] = metadata
     with args.output.open("x") as f:
         json.dump(report, f, sort_keys=True)
     print("verified", report["n"], report["steps"], report["wins"], report["invalid"], flush=True)

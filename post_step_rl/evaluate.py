@@ -67,7 +67,7 @@ def generate(tok, model, questions, temp, react=False, *, max_prompt=2048):
                enc.attention_mask.sum(1).tolist(), sampled.ne(tok.pad_token_id).sum(1).tolist())
 
 
-def evaluate(tasks, generate_batch, output, batch_size, seed, split, react=False, no_native_thinking=False):
+def evaluate(tasks, generate_batch, output, batch_size, seed, split, react=False, no_native_thinking=False, rank=0, world=1):
     pending = iter(tasks)
     active = []
     try:
@@ -98,6 +98,7 @@ def evaluate(tasks, generate_batch, output, batch_size, seed, split, react=False
                 x["obs"] = obs
                 if done:
                     output.write(json.dumps(dict(task=x["key"], seed=seed, split=split, success=won,
+                                                 rank=rank, world=world, sampling_seed=seed+rank,
                                                  react=react, native_thinking=react and not no_native_thinking,
                                                  steps=x["steps"])) + "\n")
                     output.flush()
@@ -140,7 +141,7 @@ def main():
     print("loaded", len(tasks), flush=True)
     with args.output.open("x") as f:
         evaluate(tasks, lambda q: generate(tok, model, q, .4, args.react and not args.no_native_thinking),
-                 f, args.batch, args.seed, args.split, args.react, args.no_native_thinking)
+                 f, args.batch, args.seed, args.split, args.react, args.no_native_thinking, args.rank, args.world)
     rows = [json.loads(line) for line in args.output.read_text().splitlines()]
     assert len(rows) == len(tasks) and {r["task"] for r in rows} == set(dict(tasks))
     print("episodes", len(rows), "steps", sum(len(r["steps"]) for r in rows),
