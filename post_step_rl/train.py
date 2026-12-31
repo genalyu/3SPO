@@ -1,0 +1,149 @@
+"""Online ALFWorld training with explicit episode boundaries and auditable checkpoints."""
+
+import argparse
+import json
+import random
+import time
+from pathlib import Path
+
+import torch
+
+from .alfworld import Game, games
+from .core import Table
+from .evaluate import load_model
+from .policy import Policy
+from .search import search
+
+
+class Recorder(Policy):
+    def sample(self, question, n):
+        group = super().sample(question, n)
+        self.latest = group
+        return group
+
+
+def get_args():
+    p = argparse.ArgumentParser()
+    p.add_argument("root", type=Path)
+    p.add_argument("base", type=Path)
+    p.add_argument("--output", type=Path, required=True)
+    p.add_argument("--seed", type=int, required=True)
+    p.add_argument("--episodes", type=int, required=True)
+    p.add_argument("--save-every", type=int, required=True)
+    p.add_argument("--mode", choices=["immediate", "delayed"], required=True)
+    p.add_argument("--leaf-cap", type=int)
+    p.add_argument("--no-backtrack", action="store_true")
+    p.add_argument("--uniform", action="store_true")
+    p.add_argument("--react", action="store_true")
+    p.add_argument("--resume", type=Path)
+    p.add_argument("--max-groups", type=int, required=True)
+    p.add_argument("--learning-rate", type=float, default=1e-6)
+    args = p.parse_args()
+    if min(args.episodes, args.save_every, args.max_groups, args.learning_rate) <= 0:
+        p.error("Positive training budgets and learning rate required")
+    return args
+
+
+def schedule(keys, seed, episodes):
+    rng = random.Random(seed)
+    ordered = sorted(keys)
+    if not ordered:
+        raise ValueError("missing training data")
+    for i in range(episodes):
+        if i % len(ordered) == 0:
+            rng.shuffle(ordered)
+        yield i, ordered[i % len(ordered)]
+
+
+def save(policy, table, directory, index, protocol):
+    directory.mkdir()
+    policy.actor.save_pretrained(directory)
+    policy.tok.save_pretrained(directory)
+    state = dict(index=index, version=policy.version, tokens=policy.tokens,
+                 count=dict(table.count), win=dict(table.win), protocol=protocol,
+                 cpu=torch.get_rng_state(), cuda=torch.cuda.get_rng_state(),
+                 random=random.getstate(), optimizer=policy.opt.state_dict())
+    torch.save(state, directory / "training.pt")
+    (directory / "complete.json").write_text(json.dumps(
+        dict(index=index, version=policy.version, tokens=policy.tokens, protocol=protocol)))
+
+
+def resume(policy, table, directory, protocol):
+    if not (directory / "complete.json").is_file():
+        raise ValueError("incomplete checkpoint")
+    state = torch.load(directory / "training.pt", weights_only=True, map_location="cpu")
+    if state["protocol"] != protocol:
+        raise ValueError("checkpoint settings mismatch")
+    policy.opt.load_state_dict(state["optimizer"])
+    policy.version = state["version"]
+    policy.tokens = state["tokens"]
+    table.count.update(state["count"])
+    table.win.update(state["win"])
+    torch.set_rng_state(state["cpu"])
+    torch.cuda.set_rng_state(state["cuda"])
+    random.setstate(state["random"])
+    return state["index"]
+
+
+def main():
+    args = get_args()
+    protocol = {k: v for k, v in vars(args).items() if k not in
+                ("root", "base", "output", "resume", "episodes", "save_every")}
+    protocol["model_config"] = (args.base / "config.json").read_text()
+    tasks = games(args.root)["train"]
+    if len(tasks) != 3553:
+        raise ValueError("wrong training split")
+    random.seed(args.seed)
+    torch.manual_seed(args.seed)
+    args.output.mkdir(parents=True, exist_ok=False)
+    (args.output / "protocol.json").write_text(json.dumps(protocol, sort_keys=True))
+    tok, actor = load_model(args.resume or args.base)
+    _, reference = load_model(args.base)
+    optimizer = torch.optim.AdamW(actor.parameters(), lr=args.learning_rate, weight_decay=0., foreach=False)
+    policy = Recorder(tok, actor, reference, optimizer, react=args.react)
+    table = Table()
+    first = resume(policy, table, args.resume, protocol) if args.resume else 0
+    if first >= args.episodes:
+        raise ValueError("no new episodes")
+    game = Game()
+    start = time.monotonic()
+    try:
+        with (args.output / "events.jsonl").open("x") as events:
+            for index, key in schedule(tasks, args.seed, args.episodes):
+                if index < first:
+                    continue
+                group_index = 0
+
+                def record(event):
+                    nonlocal group_index
+                    event.update(task=key, episode=index, tokens=policy.tokens,
+                                 elapsed=time.monotonic() - start)
+                    if event["event"] == "group":
+                        g = policy.latest
+                        event.update(group=group_index,
+                                     prompt_length=g.ids.shape[1]-g.mask.shape[1],
+                                     lengths=g.mask.sum(1).tolist(),
+                                     behavior_lp=g.behavior.masked_select(g.mask).tolist(),
+                                     reference_lp=g.reference.masked_select(g.mask).tolist(),
+                                     response_ids=g.ids[:, -g.mask.shape[1]:].masked_select(g.mask).tolist())
+                        group_index += 1
+                    events.write(json.dumps(event, allow_nan=False) + "\n")
+                    events.flush()
+                stats, stack, pending = search(
+                    game, tasks[key], table, policy, record, max_groups=args.max_groups,
+                    max_outcomes=args.leaf_cap, mode=args.mode, backtrack=not args.no_backtrack,
+                    adaptive=not args.uniform, react=args.react)
+                record(dict(event="boundary", stats=stats, pending=len(pending),
+                            frontier=len(stack), version=policy.version))
+                if stack or pending:
+                    raise RuntimeError("group cutoff interrupted episode; do not score as complete")
+                print("episode", index+1, "groups", group_index, "updates", policy.version,
+                      "tokens", policy.tokens, flush=True)
+                if (index+1) % args.save_every == 0 or index+1 == args.episodes:
+                    save(policy, table, args.output / f"step-{index+1}", index+1, protocol)
+    finally:
+        game.close()
+
+
+if __name__ == "__main__":
+    main()
