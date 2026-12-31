@@ -2,6 +2,7 @@
 import hashlib
 import json
 import random
+from pathlib import Path
 
 
 def inventory(goals):
@@ -30,15 +31,36 @@ def indices(split, seed, rank=0, world=1):
     return ordered[rank::world]
 
 
-def create(**kwargs):
+def catalog(base):
+    data = Path(base).resolve().parent / "data"
+    paths = (data / "items_shuffle.json", data / "items_ins_v2.json",
+             data / "items_human_ins.json")
+    for path in paths:
+        if not path.is_file() or not path.stat().st_size:
+            raise FileNotFoundError(path)
+    return dict(file_path=str(paths[0]), attr_path=str(paths[1]))
+
+
+def check_catalog(server):
+    count = len(server.all_products)
+    if count <= 100000 or server.search_engine.num_docs != count:
+        raise ValueError("incomplete or mismatched product index")
+    return inventory(server.goals)
+
+
+def create():
     # The upstream constructor seeds Python, NumPy and torch globally.
     import numpy as np
     import torch
     from web_agent_site.envs import WebAgentTextEnv
+    from web_agent_site.utils import BASE_DIR
+    paths = catalog(BASE_DIR)
     py, numpy = random.getstate(), np.random.get_state()
     try:
         with torch.random.fork_rng():
-            return WebAgentTextEnv(seed=42, human_goals=True, observation_mode="text", **kwargs)
+            env = WebAgentTextEnv(seed=42, human_goals=True, observation_mode="text", **paths)
+            check_catalog(env.server)
+            return env
     finally:
         random.setstate(py)
         np.random.set_state(numpy)

@@ -1,4 +1,8 @@
 import unittest
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from .shop_index import document
+from .shop import catalog, check_catalog
 from types import SimpleNamespace
 
 from .shop import inventory, indices, Session
@@ -50,3 +54,24 @@ class WebShopTest(unittest.TestCase):
             self.assertEqual(game.step("wait")[2], i == 29)
         with self.assertRaises(ValueError):
             game.step("buy")
+
+    def test_catalog(self):
+        with TemporaryDirectory() as root:
+            data = Path(root) / "data"
+            data.mkdir()
+            base = Path(root) / "web_agent_site"
+            for key in ("shuffle_1000", "ins_v2_1000", "human_ins"):
+                (data / ("items_" + key + ".json")).write_text("[]")
+            with self.assertRaises(FileNotFoundError):
+                catalog(base)
+            for key in ("shuffle", "ins_v2"):
+                (data / ("items_" + key + ".json")).write_text("[]")
+            self.assertEqual(catalog(base)["file_path"], str(data.resolve() / "items_shuffle.json"))
+        server = Fake().server
+        server.all_products = range(100001)
+        server.search_engine = SimpleNamespace(num_docs=1000)
+        with self.assertRaises(ValueError):
+            check_catalog(server)
+        item = dict(asin="A1", Title="A", Description="B", BulletPoints=["C"],
+                    options={"Size": ["L", "M"], "Color": ["Red"]})
+        self.assertEqual(document(item)["contents"], "a b c size: l, m, and color: red")
