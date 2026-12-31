@@ -12,6 +12,7 @@ from .alfworld import Game, games
 from .variants import options, from_args
 from .evaluate import load_model
 from .policy import Policy
+from .master import MasterAdamW
 from .search import search
 
 
@@ -38,6 +39,7 @@ def get_args():
     p.add_argument("--resume", type=Path)
     p.add_argument("--max-groups", type=int, required=True)
     p.add_argument("--learning-rate", type=float, default=1e-6)
+    p.add_argument("--fp32-master", action="store_true")
     options(p)
     p.add_argument("--no-native-thinking", action="store_true")
     args = p.parse_args()
@@ -104,7 +106,8 @@ def main():
     (args.output / "protocol.json").write_text(json.dumps(protocol, sort_keys=True))
     tok, actor = load_model(args.resume or args.base)
     _, reference = load_model(args.base)
-    optimizer = torch.optim.AdamW(actor.parameters(), lr=args.learning_rate, weight_decay=0., foreach=False)
+    optimizer = (MasterAdamW(actor.parameters(), args.learning_rate) if args.fp32_master else
+                 torch.optim.AdamW(actor.parameters(), lr=args.learning_rate, weight_decay=0., foreach=False))
     policy = Recorder(tok, actor, reference, optimizer, react=args.react,
                       no_native_thinking=args.no_native_thinking, reuse_scores=args.mode == "immediate")
     first = resume(policy, table, args.resume, protocol) if args.resume else 0
