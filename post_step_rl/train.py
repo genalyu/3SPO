@@ -39,7 +39,10 @@ def get_args():
     p.add_argument("--max-groups", type=int, required=True)
     p.add_argument("--learning-rate", type=float, default=1e-6)
     options(p)
+    p.add_argument("--no-native-thinking", action="store_true")
     args = p.parse_args()
+    if args.no_native_thinking and not args.react:
+        p.error("--no-native-thinking requires --react")
     if min(args.episodes, args.save_every, args.max_groups, args.learning_rate) <= 0:
         p.error("Positive training budgets and learning rate required")
     return args
@@ -102,7 +105,8 @@ def main():
     tok, actor = load_model(args.resume or args.base)
     _, reference = load_model(args.base)
     optimizer = torch.optim.AdamW(actor.parameters(), lr=args.learning_rate, weight_decay=0., foreach=False)
-    policy = Recorder(tok, actor, reference, optimizer, react=args.react)
+    policy = Recorder(tok, actor, reference, optimizer, react=args.react,
+                      no_native_thinking=args.no_native_thinking)
     first = resume(policy, table, args.resume, protocol) if args.resume else 0
     if first >= args.episodes:
         raise ValueError("no new episodes")

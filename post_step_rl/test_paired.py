@@ -34,7 +34,7 @@ class PairedTest(unittest.TestCase):
         for bad in (self.b[:-1], self.b + self.b[:1]):
             with self.assertRaises(ValueError):
                 compare(self.a, bad, self.seeds)
-        for change in (dict(react=False), dict(wins=0), dict(seed=7),
+        for change in (dict(react=False), dict(native_thinking=False), dict(wins=0), dict(seed=7),
                        dict(outcomes={"x"+k:v for k,v in self.b[0]["outcomes"].items()})):
             with self.assertRaises(ValueError):
                 compare(self.a, [dict(self.b[0], **change)] + self.b[1:], self.seeds)

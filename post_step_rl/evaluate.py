@@ -67,7 +67,7 @@ def generate(tok, model, questions, temp, react=False):
                enc.attention_mask.sum(1).tolist(), sampled.ne(tok.pad_token_id).sum(1).tolist())
 
 
-def evaluate(tasks, generate_batch, output, batch_size, seed, split, react=False):
+def evaluate(tasks, generate_batch, output, batch_size, seed, split, react=False, no_native_thinking=False):
     pending = iter(tasks)
     active = []
     try:
@@ -98,7 +98,8 @@ def evaluate(tasks, generate_batch, output, batch_size, seed, split, react=False
                 x["obs"] = obs
                 if done:
                     output.write(json.dumps(dict(task=x["key"], seed=seed, split=split, success=won,
-                                                 react=react, steps=x["steps"])) + "\n")
+                                                 react=react, native_thinking=react and not no_native_thinking,
+                                                 steps=x["steps"])) + "\n")
                     output.flush()
                     x["game"].close()
                 else:
@@ -122,7 +123,10 @@ def main():
     p.add_argument("--rank", type=int, default=0)
     p.add_argument("--world", type=int, default=1)
     p.add_argument("--react", action="store_true")
+    p.add_argument("--no-native-thinking", action="store_true")
     args = p.parse_args()
+    if args.no_native_thinking and not args.react:
+        p.error("--no-native-thinking requires --react")
     if not 0 <= args.rank < args.world or args.batch <= 0:
         p.error("Invalid sharding or batch size")
     if args.limit is not None and (args.split != "train" or args.limit < 1):
@@ -135,7 +139,8 @@ def main():
     tok, model = load_model(args.model)
     print("loaded", len(tasks), flush=True)
     with args.output.open("x") as f:
-        evaluate(tasks, lambda q: generate(tok, model, q, .4, args.react), f, args.batch, args.seed, args.split, args.react)
+        evaluate(tasks, lambda q: generate(tok, model, q, .4, args.react and not args.no_native_thinking),
+                 f, args.batch, args.seed, args.split, args.react, args.no_native_thinking)
     rows = [json.loads(line) for line in args.output.read_text().splitlines()]
     assert len(rows) == len(tasks) and {r["task"] for r in rows} == set(dict(tasks))
     print("episodes", len(rows), "steps", sum(len(r["steps"]) for r in rows),

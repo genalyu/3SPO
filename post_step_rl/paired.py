@@ -27,7 +27,7 @@ def compare(left, right, seeds):
             seed, outcomes = r["seed"], r["outcomes"]
             if type(seed) is not int or seed in scores or seed not in expected:
                 raise ValueError("duplicate or unexpected seed")
-            key = (r["split"], r["react"], frozenset(outcomes))
+            key = (r["split"], r["react"], frozenset(outcomes), r.get("native_thinking", r["react"]))
             if protocol is None:
                 protocol = key
             if key != protocol:
@@ -42,7 +42,7 @@ def compare(left, right, seeds):
         arms.append([scores[s] for s in seeds])
     a, b = arms
     diff = [x-y for x, y in zip(a, b)]
-    return dict(split=protocol[0], react=protocol[1], seeds=seeds,
+    return dict(split=protocol[0], react=protocol[1], native_thinking=protocol[3], seeds=seeds,
                 left=a, right=b, differences=diff, left_summary=summarize(a),
                 right_summary=summarize(b), paired=summarize(diff))
 

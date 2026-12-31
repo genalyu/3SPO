@@ -28,6 +28,11 @@ class TestAudit(unittest.TestCase):
         for answer in ("", "<action>unavailable</action>", raw["answer"] * 2):
             with self.assertRaises(ValueError):
                 run([dict(row, steps=[dict(raw, answer=answer)])])
+        react_row = dict(row, react=True, native_thinking=False,
+                         steps=[dict(raw, prompt=prompt("room", [], "room", ["go"], True))])
+        with self.assertRaises(ValueError):
+            audit({"one": 1}, [react_row], "valid_seen", 1, Stub(), True)
+        self.assertFalse(audit({"one": 1}, [react_row], "valid_seen", 1, Stub(), True, True)["native_thinking"])
         for rows in [[], [row, row], [dict(row, success=0)], [dict(row, seed=2)], [dict(row, react=True)],
                      [dict(row, steps=[dict(step, observation="other")])]]:
             with self.assertRaises(ValueError):

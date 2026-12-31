@@ -31,11 +31,14 @@ def check_row(row, game, task):
         raise ValueError("invalid terminal outcome")
 
 
-def audit(tasks, rows, split, seed, game, react=False):
+def audit(tasks, rows, split, seed, game, react=False, no_native_thinking=False):
+    native = react and not no_native_thinking
     seen = {}
     steps = invalid = tokens = answers = at_limit = repeats = 0
     for row in rows:
         key = row["task"]
+        if row.get("native_thinking", react) != native:
+            raise ValueError("unexpected native thinking mode")
         if row.get("react", False) != react:
             raise ValueError("unexpected prompt mode")
         if (row["split"], row["seed"]) != (split, seed):
@@ -61,7 +64,7 @@ def audit(tasks, rows, split, seed, game, react=False):
     if answers not in (0, steps):
         raise ValueError("partial answer records")
     return dict(answers_checked=answers, generation_at_limit=at_limit, repeats=repeats,
-                react=react, split=split, seed=seed, n=len(seen), wins=sum(seen.values()),
+                react=react, native_thinking=native, split=split, seed=seed, n=len(seen), wins=sum(seen.values()),
                 steps=steps, invalid=invalid, tokens=tokens, outcomes=seen)
 
 
@@ -74,7 +77,10 @@ def main():
     p.add_argument("--seed", type=int, required=True)
     p.add_argument("--react", action="store_true")
     p.add_argument("--legacy-no-answers", action="store_true")
+    p.add_argument("--no-native-thinking", action="store_true")
     args = p.parse_args()
+    if args.no_native_thinking and not args.react:
+        p.error("--no-native-thinking requires --react")
     tasks = games(args.root)[args.split]
     if len(tasks) != {"valid_seen": 140, "valid_unseen": 134}[args.split]:
         raise ValueError("wrong task count")
@@ -87,14 +93,14 @@ def main():
 
     game = Game()
     try:
-        report = audit(tasks, records(), args.split, args.seed, game, args.react)
+        report = audit(tasks, records(), args.split, args.seed, game, args.react, args.no_native_thinking)
     finally:
         game.close()
     if not args.legacy_no_answers and report["answers_checked"] != report["steps"]:
         raise ValueError("missing raw answers")
     with args.output.open("x") as f:
         json.dump(report, f, sort_keys=True)
-    print("verified", report["n"], report["steps"], flush=True)
+    print("verified", report["n"], report["steps"], report["wins"], report["invalid"], flush=True)
 
 
 if __name__ == "__main__":
