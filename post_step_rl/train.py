@@ -34,7 +34,7 @@ def get_args():
     p.add_argument("--seed", type=int, required=True)
     p.add_argument("--episodes", type=int, required=True)
     p.add_argument("--save-every", type=int, required=True)
-    p.add_argument("--mode", choices=["immediate", "delayed", "batch"], required=True)
+    p.add_argument("--mode", choices=["immediate", "delayed", "batch", "grpo"], required=True)
     p.add_argument("--leaf-cap", type=int)
     p.add_argument("--no-backtrack", action="store_true")
     p.add_argument("--uniform", action="store_true")
@@ -50,6 +50,8 @@ def get_args():
         p.error("--no-native-thinking requires --react")
     if min(args.episodes, args.save_every, args.max_groups, args.learning_rate) <= 0:
         p.error("Positive training budgets and learning rate required")
+    if args.mode == "grpo" and (args.leaf_cap or args.no_backtrack or args.uniform):
+        p.error("search switches are inapplicable to trajectory GRPO")
     return args
 
 
@@ -144,6 +146,13 @@ def main():
                                   int(event["elapsed"]), flush=True)
                     events.write(json.dumps(event, allow_nan=False) + "\n")
                     events.flush()
+                if args.mode == "grpo":
+                    from .grpo import train_group
+                    wins = train_group(game, tasks[key], policy, record)
+                    print("trajectory", index+1, policy.version, wins, flush=True)
+                    if (index+1) % args.save_every == 0 or index+1 == args.episodes:
+                        save(policy, table, args.output / f"step-{index+1}", index+1, protocol)
+                    continue
                 stats, stack, pending = search(
                     game, tasks[key], table, policy, record, max_groups=args.max_groups,
                     max_outcomes=args.leaf_cap, mode=args.mode, backtrack=not args.no_backtrack,
