@@ -23,15 +23,20 @@ def token_loss(lp, old, ref, mask, advantage, clip=.2, beta=.01):
                                        ratio.clamp(1-clip, 1+clip) * advantage)).sum()
 
 
-def train_group(game, task, policy, log, n=8, penalty=.1):
+def train_group(game, task, policy, log, n=8, penalty=.1, method="grpo"):
+    if method not in ("grpo", "hgpo"):
+        raise ValueError("unknown trajectory method")
+    anchors = []
     if n < 2 or policy.reuse_scores:
         raise ValueError("trajectory training needs multiple samples and detached scores")
     start = policy.version
     samples, outcomes, invalid = [], [], []
     for trajectory in range(n):
+        anchors.append([])
         initial = obs = game.reset(task)
         history, flags = [], []
         while True:
+            anchors[-1].append(obs)
             choices = sorted(game.state.admissible_commands)
             q = prompt(initial, history, obs, choices, react=policy.react)
             sample = policy.sample(q, 1)
@@ -53,7 +58,11 @@ def train_group(game, task, policy, log, n=8, penalty=.1):
                 outcomes.append(won)
                 invalid.append(flags)
                 break
-    scores, adv = advantages(outcomes, invalid, penalty)
+    if method == "hgpo":
+        from .hgpo import history_advantages
+        scores, adv = history_advantages(anchors, outcomes, invalid, penalty=penalty)
+    else:
+        scores, adv = advantages(outcomes, invalid, penalty)
     total = sum(int(s.mask.sum()) for s in samples)
     device = policy.actor.device
     policy.opt.zero_grad(set_to_none=True)
@@ -66,6 +75,6 @@ def train_group(game, task, policy, log, n=8, penalty=.1):
         loss.backward()
     finish(policy.opt)
     policy.version += 1
-    log(dict(event="update", outcomes=outcomes, scores=scores.tolist(), advantages=adv.tolist(),
+    log(dict(event="update", method=method, outcomes=outcomes, scores=scores.tolist(), advantages=adv.tolist(),
              lengths=list(map(len, invalid)), generation=total, version=policy.version))
     return sum(outcomes)

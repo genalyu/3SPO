@@ -21,7 +21,10 @@ class TestTrajectory(unittest.TestCase):
         torch.testing.assert_close(loss, torch.tensor(-2.2))
         torch.testing.assert_close(lp.grad, torch.tensor([[0., -1., 0.]]))
 
-    def test_group(self):
+    def test_hgpo(self):
+        self.test_group("hgpo")
+
+    def test_group(self, method="grpo"):
         from .test_search import Game
         from .test_policy import Tiny
         from .policy import Group, Policy, logprobs
@@ -36,7 +39,7 @@ class TestTrajectory(unittest.TestCase):
             return Group(p.version, (text,), ids, torch.ones_like(lp, dtype=torch.bool), lp, lp)
         p.sample = sample
         events = []
-        self.assertEqual(train_group(Game(), "task", p, events.append, n=2), 1)
+        self.assertEqual(train_group(Game(), "task", p, events.append, n=2, method=method), 1)
         self.assertEqual([x["behavior"] for x in events[:-1]], [0]*4)
         self.assertEqual(events[-1]["generation"], 4)
         self.assertEqual(p.version, 1)
