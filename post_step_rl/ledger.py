@@ -114,6 +114,43 @@ def audit(rows, final, previous=None):
     return totals
 
 
+def coverage(rows, final, previous=None):
+    """Audit a checkpoint prefix, counting episodes separately from DFS leaves."""
+    report = dict(episodes=0, updated=0, sampled=0, with_outcomes=0, solved=0,
+                  tracked=0, prior_only=0, local_open=0, root_closed=0,
+                  all_children_closed_by_prior=0, longest_without_update=0)
+
+    def observe():
+        streak = 0
+        for row in rows:
+            yield row
+            if row["event"] != "boundary":
+                continue
+            s = row["stats"]
+            report["episodes"] += 1
+            report["updated"] += s["updates"] > 0
+            report["sampled"] += s["groups"] > 0
+            report["with_outcomes"] += s["outcomes"] > 0
+            report["solved"] += s["wins"] > 0
+            streak = 0 if s["updates"] else streak + 1
+            report["longest_without_update"] = max(report["longest_without_update"], streak)
+            if "episode_gates" in row:
+                g = row["episode_gates"]
+                report["tracked"] += 1
+                report["prior_only"] += g["only_other_history"]
+                report["local_open"] += g["would_open_local"]
+                report["root_closed"] += s["groups"] == 0 and s["pruned"] == 1
+                report["all_children_closed_by_prior"] += (
+                    s["groups"] == 1 and s["outcomes"] == 0 and
+                    g["only_other_history"] == s["interactions"] > 0 and
+                    s["discarded"] == 0)
+            if row["episode"] + 1 == final["index"]:
+                break
+
+    totals = audit(observe(), final, previous)
+    return dict(report, totals=totals)
+
+
 def chain(runs, final):
     """Stream full search history and verify each resume boundary, oldest first."""
     if not runs:

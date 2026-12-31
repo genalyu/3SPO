@@ -1,9 +1,24 @@
 import unittest
 from .cost import summarize
-from .ledger import audit
+from .ledger import audit, coverage
 
 
 class LedgerTest(unittest.TestCase):
+    def test_closed_roots_after_resume(self):
+        parent = dict(index=2, tokens=9, version=1, protocol=dict(mode="immediate"))
+        stats = dict(groups=0, interactions=0, replays=0, outcomes=0, wins=0,
+                     skipped=0, updates=0, discarded=0, pruned=1, complete=True, budget_end=False)
+        gates = dict(decisions=1, observed_closed=1, only_other_history=1,
+                     would_open_local=1, would_close_local=0)
+        rows = [dict(task=str(i), episode=i, tokens=9, event="boundary", stats=stats,
+                     version=1, pending=0, frontier=0, episode_gates=gates) for i in (2, 3)]
+        r = coverage(rows, dict(parent, index=4), parent)
+        self.assertEqual((r["updated"], r["sampled"], r["root_closed"],
+                          r["longest_without_update"], r["tracked"]), (0, 0, 2, 2, 2))
+        gates["only_other_history"] = 2
+        with self.assertRaises(ValueError):
+            coverage(rows, dict(parent, index=4), parent)
+
     def test_schedules(self):
         for mode in ("immediate", "delayed"):
             final = dict(index=1, tokens=9, version=1, protocol=dict(mode=mode, leaf_cap=1))
@@ -17,6 +32,10 @@ class LedgerTest(unittest.TestCase):
             rows = [group, dict(common, event="outcome", won=1),
                     dict(common, event="boundary", stats=stats, version=1, pending=0, frontier=0)]
             self.assertEqual(audit(rows, final)["generation"], 3)
+            r = coverage(rows + [group], final)
+            self.assertEqual((r["solved"], r["updated"], r["tracked"]), (1, 1, 0))
+            with self.assertRaises(ValueError):
+                coverage(rows[:-1], final)
             for count, key in [(1,"0-1"), (2,"2-5"), (5,"2-5"), (6,"6-10"),
                                (10,"6-10"), (11,"11-20"), (20,"11-20"), (21,"21+")]:
                 timed = dict(group, cardinality=count, decision_seconds=.25, actions=["a","a"])
