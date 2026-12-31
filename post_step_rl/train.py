@@ -106,7 +106,7 @@ def main():
     _, reference = load_model(args.base)
     optimizer = torch.optim.AdamW(actor.parameters(), lr=args.learning_rate, weight_decay=0., foreach=False)
     policy = Recorder(tok, actor, reference, optimizer, react=args.react,
-                      no_native_thinking=args.no_native_thinking)
+                      no_native_thinking=args.no_native_thinking, reuse_scores=args.mode == "immediate")
     first = resume(policy, table, args.resume, protocol) if args.resume else 0
     if first >= args.episodes:
         raise ValueError("no new episodes")
@@ -132,6 +132,9 @@ def main():
                                      reference_lp=g.reference.masked_select(g.mask).tolist(),
                                      response_ids=g.ids[:, -g.mask.shape[1]:].masked_select(g.mask).tolist())
                         group_index += 1
+                        if group_index % 25 == 0:
+                            print("progress", index+1, group_index, policy.version,
+                                  int(event["elapsed"]), flush=True)
                     events.write(json.dumps(event, allow_nan=False) + "\n")
                     events.flush()
                 stats, stack, pending = search(

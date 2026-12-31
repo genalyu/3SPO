@@ -57,7 +57,7 @@ def score_rows(model, ids, mask, *, recompute=False):
 
 
 class Policy:
-    def __init__(self, tokenizer, actor, reference, optimizer, *, react=False, no_native_thinking=False):
+    def __init__(self, tokenizer, actor, reference, optimizer, *, react=False, no_native_thinking=False, reuse_scores=False):
         if actor is reference:
             raise ValueError("The reference must be an independent model")
         self.react = react
@@ -68,9 +68,12 @@ class Policy:
         self.opt = optimizer
         self.version = 0
         self.tokens = 0
+        self.reuse_scores = reuse_scores
+        self._cached = None
 
     @torch.no_grad()
     def sample(self, question, n):
+        self._cached = None
         prompt = render(self.tok, question, self.native_thinking)
         ids = self.tok(prompt, return_tensors="pt", add_special_tokens=False,
                        truncation=True, max_length=2048).input_ids.to(self.actor.device)
@@ -86,14 +89,21 @@ class Policy:
         self.tokens += n * ids.size(1) + int(mask.sum())
         texts = tuple(self.tok.batch_decode(tokens, skip_special_tokens=True))
         layout = mask.cpu()
-        return Group(self.version, texts, full.cpu(), layout,
-                     score_rows(self.actor, full, layout).cpu(),
-                     score_rows(self.reference, full, layout).cpu())
+        with torch.set_grad_enabled(self.reuse_scores):
+            scores = score_rows(self.actor, full, layout, recompute=self.reuse_scores)
+        group = Group(self.version, texts, full.cpu(), layout, scores.detach().cpu(),
+                      score_rows(self.reference, full, layout).cpu())
+        if self.reuse_scores:
+            self._cached = (group, scores)
+        return group
 
     def _loss(self, group, rewards):
         device = self.actor.device
-        ids = group.ids.to(device)
-        lp = score_rows(self.actor, ids, group.mask, recompute=True)
+        cached, self._cached = self._cached, None
+        if cached is not None and cached[0] is group and group.version == self.version:
+            lp = cached[1]
+        else:
+            lp = score_rows(self.actor, group.ids.to(device), group.mask, recompute=True)
         loss = group_loss(lp, group.behavior.to(device), group.reference.to(device),
                           group.mask.to(device), rewards)
         if loss is None:

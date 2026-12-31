@@ -61,6 +61,23 @@ class TestPolicy(unittest.TestCase):
         self.assertEqual(group.behavior.shape, (3, 2))
         self.assertTrue(group.mask.all())
         self.assertEqual(policy.tokens, 12)
+        other = Tiny()
+        other.generate = generate
+        other.generation_config = actor.generation_config
+        fast = Policy(Tokenizer(), other, Tiny(), torch.optim.SGD(other.parameters(), lr=.1),
+                      reuse_scores=True)
+        for _ in range(2):
+            def distinct(input_ids, attention_mask, generation_config):
+                return torch.tensor([[1,0,1,2], [1,0,0,2], [1,0,2,0]])
+            actor.generate = other.generate = distinct
+            a, b = policy.sample("query", 3), fast.sample("query", 3)
+            self.assertFalse(b.behavior.requires_grad)
+            torch.testing.assert_close(a.behavior, b.behavior)
+            policy.learn(a, [1., 0., .25])
+            fast.learn(b, [1., 0., .25])
+            self.assertIsNone(fast._cached)
+            torch.testing.assert_close(actor.logits, other.logits)
+        self.assertGreater(other.logits[1].item(), 0)
 
     def test_average_then_step(self):
         actor = Tiny()
