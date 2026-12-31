@@ -42,3 +42,4 @@ class TestEval(unittest.TestCase):
         self.assertEqual([r["task"] for r in rows], ["b", "c", "a"])
         self.assertEqual([len(r["steps"]) for r in rows], [1, 1, 3])
         self.assertTrue(all(r["success"] for r in rows))
+        self.assertTrue(all(s["answer"] == "<action>look</action>" for r in rows for s in r["steps"]))

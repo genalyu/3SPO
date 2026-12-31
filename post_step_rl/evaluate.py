@@ -93,7 +93,7 @@ def evaluate(tasks, generate_batch, output, batch_size, seed, split, react=False
                 executed = action or "invalid action"
                 x["history"].append((x["obs"], executed))
                 obs, won, done, _ = x["game"].step(executed)
-                x["steps"].append(dict(prompt=q, action=action, executed=executed, prompt_tokens=n,
+                x["steps"].append(dict(prompt=q, answer=answer, action=action, executed=executed, prompt_tokens=n,
                                        generation_tokens=m, observation=obs, won=won, done=done))
                 x["obs"] = obs
                 if done:

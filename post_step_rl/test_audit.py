@@ -22,6 +22,12 @@ class TestAudit(unittest.TestCase):
         def run(rows):
             return audit({"one": 1}, rows, "valid_seen", 1, Stub())
         self.assertEqual(run([row])["tokens"], 8)
+        self.assertEqual(run([row])["answers_checked"], 0)
+        raw = dict(step, answer="<action>go</action>")
+        self.assertEqual(run([dict(row, steps=[raw])])["answers_checked"], 1)
+        for answer in ("", "<action>unavailable</action>", raw["answer"] * 2):
+            with self.assertRaises(ValueError):
+                run([dict(row, steps=[dict(raw, answer=answer)])])
         for rows in [[], [row, row], [dict(row, success=0)], [dict(row, seed=2)], [dict(row, react=True)],
                      [dict(row, steps=[dict(step, observation="other")])]]:
             with self.assertRaises(ValueError):
