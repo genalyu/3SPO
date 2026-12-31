@@ -1,0 +1,95 @@
+"""Budgeted depth-first interaction with explicit behavior-policy versions."""
+from dataclasses import dataclass
+
+from .core import restore
+from .evaluate import parse, prompt
+
+
+@dataclass(frozen=True)
+class Branch:
+    states: tuple
+    actions: tuple = ()
+    won: int = 0
+    done: bool = False
+
+
+def search(game, task, table, policy, log, *, max_groups, mode="immediate",
+           backtrack=True, adaptive=True):
+    """Run a search up to a hard resource cutoff, counting only completed leaves.
+
+    policy.sample returns an immutable group with texts and a version.
+    policy.learn consumes stored samples and frozen rewards. An interrupted
+    frontier is returned to the caller and never described as exhausted.
+    """
+    if mode not in ("immediate", "delayed") or max_groups < 1:
+        raise ValueError("Invalid schedule")
+    stack = [Branch((game.reset(task),))]
+    pending = []
+    stats = dict(groups=0, interactions=0, replays=0, outcomes=0, wins=0,
+                 updates=0, skipped=0, pruned=0)
+
+    def learn(samples, rewards):
+        before = policy.version
+        policy.learn(samples, rewards)
+        if policy.version != before + 1:
+            raise RuntimeError("Missing policy update")
+        stats["updates"] += 1
+
+    while stack:
+        node = stack.pop()
+        if node.done:
+            table.record(node.states, node.won)
+            stats["outcomes"] += 1
+            stats["wins"] += node.won
+            log(dict(event="outcome", actions=node.actions, won=node.won))
+            continue
+        n = table.size(node.states)
+        if n == 0:
+            stats["pruned"] += 1
+            continue
+        if stats["groups"] == max_groups:
+            stack.append(node)
+            break
+        if not adaptive:
+            n = table.g
+        restore(game, task, node.actions, node.states)
+        stats["replays"] += len(node.actions)
+        choices = sorted(game.state.admissible_commands)
+        history = list(zip(node.states[:-1], node.actions))
+        question = prompt(node.states[0], history, node.states[-1], choices)
+        samples = policy.sample(question, n)
+        if samples.version != policy.version or len(samples.texts) != n:
+            raise RuntimeError("Stale or incomplete group")
+        children = []
+        for i, text in enumerate(samples.texts):
+            if i:
+                restore(game, task, node.actions, node.states)
+                stats["replays"] += len(node.actions)
+                if choices != sorted(game.state.admissible_commands):
+                    raise RuntimeError("Restored action set differs")
+            action = parse(text, choices) or "invalid action"
+            obs, won, done, _ = game.step(action)
+            children.append(Branch(node.states + (obs,), node.actions + (action,), won, done))
+            stats["interactions"] += 1
+        rewards = tuple(table.rewards(node.states, [(b.states[-1], b.won) for b in children]))
+        if len(set(rewards)) < 2:
+            stats["skipped"] += 1
+        elif mode == "immediate":
+            learn(samples, rewards)
+        else:
+            pending.append((samples, rewards))
+        order = sorted(range(n), key=rewards.__getitem__, reverse=True)
+        chosen = order if backtrack else order[:1]
+        stack.extend(children[i] for i in reversed(chosen))
+        log(dict(event="group", behavior=samples.version, after=policy.version,
+                 prompt=question, prefix=node.actions, rewards=rewards, order=order,
+                 actions=[c.actions[-1] for c in children],
+                 observations=[c.states[-1] for c in children],
+                 terminal=[c.done for c in children], won=[c.won for c in children]))
+        stats["groups"] += 1
+    if not stack:
+        for samples, rewards in pending:
+            learn(samples, rewards)
+        pending.clear()
+    stats["complete"] = not stack
+    return stats, stack, pending

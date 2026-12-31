@@ -1,0 +1,58 @@
+import unittest
+from types import SimpleNamespace
+
+from .core import Table
+from .search import search
+
+
+class Game:
+    def reset(self, task):
+        self.state = SimpleNamespace(admissible_commands=["go", "wait"])
+        self.position = 0
+        self.depth = 0
+        return "0"
+
+    def step(self, action):
+        self.position += int(action == "go")
+        self.depth += 1
+        return str(self.position), int(self.position == 2), self.depth == 2, {}
+
+
+class Policy:
+    def __init__(self):
+        self.version = 0
+        self.versions = []
+
+    def sample(self, q, n):
+        self.versions.append(self.version)
+        texts = ("<action>wait</action>", "<action>go</action>")
+        return SimpleNamespace(version=self.version, texts=texts[:n])
+
+    def learn(self, group, rewards):
+        self.version += 1
+
+
+class TestSearch(unittest.TestCase):
+    def test_schedule(self):
+        for mode, versions in [("immediate", [0, 1, 2]), ("delayed", [0, 0, 0])]:
+            p, events, table = Policy(), [], Table(g=2)
+            s, stack, pending = search(Game(), "x", table, p, events.append,
+                                       max_groups=3, mode=mode, adaptive=False)
+            self.assertEqual(p.versions, versions)
+            self.assertEqual(s["outcomes"], 4)
+            self.assertEqual(s["wins"], 1)
+            self.assertEqual(table.count["0"], 4)
+            self.assertEqual(s["replays"], 4)
+            self.assertEqual(events[2]["actions"], ("go", "go"))
+            self.assertFalse(stack or pending)
+            self.assertTrue(s["complete"])
+
+    def test_cutoff_is_not_an_outcome(self):
+        table = Table(g=2)
+        s, stack, pending = search(Game(), "x", table, Policy(), lambda e: None,
+                                   max_groups=1, mode="delayed")
+        self.assertFalse(s["complete"])
+        self.assertEqual(len(stack), 2)
+        self.assertEqual(len(pending), 1)
+        self.assertEqual(s["updates"], 0)
+        self.assertEqual(table.count["0"], 0)
