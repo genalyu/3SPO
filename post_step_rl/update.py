@@ -9,7 +9,8 @@ def group_loss(logp, behavior, reference, mask, rewards, clip=.2, beta=.01):
     Behavior probabilities must come from sampling. Reference is the frozen
     policy. The caller refreshes rollout weights before sampling the next group.
     """
-    r = torch.as_tensor(rewards, device=logp.device, dtype=torch.float32).detach()
+    # Search ranks Python floats. Preserve their differences through normalization.
+    r = torch.as_tensor(rewards, device=logp.device, dtype=torch.float64).detach()
     if logp.ndim != 2 or not (logp.shape == behavior.shape == reference.shape == mask.shape):
         raise ValueError("inconsistent token shapes")
     if r.shape != (len(logp),) or mask.dtype != torch.bool:
@@ -19,7 +20,8 @@ def group_loss(logp, behavior, reference, mask, rewards, clip=.2, beta=.01):
     lengths = mask.sum(1)
     if (lengths == 0).any():
         raise ValueError("empty action")
-    advantage = (r - r.mean()) / (r.std(unbiased=False) + 1e-8)
+    centered = r - r[0]
+    advantage = ((centered - centered.mean()) / (centered.std(unbiased=False) + 1e-8)).float()
     delta = (logp.float() - behavior.detach().float()).masked_fill(~mask, 0.)
     ratio = delta.exp()
     surrogate = torch.minimum(
