@@ -43,7 +43,13 @@ def catalog(base):
 
 def check_catalog(server):
     count = len(server.all_products)
-    if count <= 100000 or server.search_engine.num_docs != count:
+    blank = getattr(server.search_engine, "blank_ids", [])
+    if blank:
+        from .shop_index import document
+        actual = [p["asin"] for p in server.all_products if not document(p)["contents"].strip()]
+        if blank != actual:
+            raise ValueError("unexpected omitted documents")
+    if count <= 100000 or server.search_engine.num_docs + len(blank) != count:
         raise ValueError("incomplete or mismatched product index")
     return inventory(server.goals)
 
