@@ -83,6 +83,7 @@ def replay_episode(game, task, table, rows, decode, protocol, version=0):
     policy = RecordedPolicy(rows, decode, version)
     counter = Counter(invalid=0, duplicates=0, at_horizon=0)
 
+    paths = {}
     def compare(event):
         row = policy.current if policy.current is not None else next(policy.rows)
         policy.current = None
@@ -100,6 +101,9 @@ def replay_episode(game, task, table, rows, decode, protocol, version=0):
             counter["top_invalid"] += not flags[row["order"][0]]
             counter["winning_candidates"] += sum(row["won"])
         elif row["event"] == "outcome":
+            key = tuple(row["actions"])
+            require(key not in paths or paths[key] == row["won"], "inconsistent outcome")
+            paths[key] = row["won"]
             counter["at_horizon"] += len(row["actions"]) == (30 if protocol.get("webshop") else 50)
 
     episode = GateAudit(table)
@@ -115,6 +119,8 @@ def replay_episode(game, task, table, rows, decode, protocol, version=0):
     if "episode_gates" in boundary:
         require(boundary["episode_gates"] == dict(episode.summary), "episode gates")
     require(boundary["version"] == policy.version, "update count")
+    counter.update(unique_paths=len(paths), unique_wins=sum(paths.values()),
+                   repeated_wins=stats["wins"] - sum(paths.values()))
     return dict(stats, **counter), policy.version
 
 
@@ -170,6 +176,8 @@ def main():
                 gates = table.summary
                 require(gates["observed_closed"] == summary["pruned"], "gate mismatch")
                 require(gates["decisions"] == summary["groups"] + summary["pruned"], "visits")
+                print("paths", i, summary["outcomes"], summary["wins"],
+                      summary["unique_paths"], summary["unique_wins"], flush=True)
                 summaries.append(dict(task=key, gates=dict(gates), **summary))
                 print("gates", i, gates["observed_closed"], gates["only_other_history"],
                       gates["would_open_local"], gates["would_close_local"], flush=True)

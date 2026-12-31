@@ -7,6 +7,29 @@ from .replay import replay_episode
 
 
 class TestReplay(unittest.TestCase):
+    def test_repeated_success(self):
+        p = Policy()
+        sample = p.sample
+        def repeat(q, n):
+            result = sample(q, n)
+            result.texts = ("<action>go</action>",) * n
+            return result
+        p.sample = repeat
+        events = []
+        stats, _, _ = search(Game(), "x", Table(g=2), p, events.append,
+                             max_groups=3, mode="batch", adaptive=False)
+        events.append(dict(event="boundary", stats=stats, version=p.version))
+        rows = json.loads(json.dumps(events))
+        for row in rows:
+            if row["event"] == "group":
+                row.update(lengths=[1, 1], response_ids=[1, 1])
+        protocol = dict(mode="batch", max_groups=3, leaf_cap=None,
+                        no_backtrack=False, uniform=True, react=False)
+        result, _ = replay_episode(Game(), "x", Table(g=2), rows,
+                                   lambda ids: "<action>go</action>", protocol)
+        self.assertEqual((result["wins"], result["unique_paths"],
+                          result["unique_wins"], result["repeated_wins"]), (4, 1, 1, 3))
+
     def test_replay(self):
         for mode in ("immediate", "delayed", "batch"):
             events = []
