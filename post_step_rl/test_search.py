@@ -2,7 +2,7 @@ import unittest
 from types import SimpleNamespace
 
 from .core import Table
-from .search import search
+from .search import search, TaskTable
 
 
 class Game:
@@ -38,6 +38,23 @@ class Policy:
 
 
 class TestSearch(unittest.TestCase):
+    def test_cross_task_pruning(self):
+        raw = Table(g=2)
+        first, second = TaskTable(raw, "a"), TaskTable(raw, "b")
+        for _ in range(10):
+            first.record(("0", "0"), False)
+        self.assertEqual(first.size(("0",)), 0)
+        self.assertEqual(second.size(("0",)), 2)
+        self.assertEqual(second.rewards(("0",), [("0", 0), ("1", 0)]),
+                         Table(g=2).rewards(("0",), [("0", 0), ("1", 0)]))
+        stats, _, _ = search(Game(), "x", raw, Policy(), lambda e: None,
+                             max_groups=10, task_key="b")
+        self.assertEqual(stats["groups"], 3)
+        self.assertEqual(raw.count[("a", "0")], 10)
+        self.assertEqual(raw.count[("b", "0")], 4)
+        self.assertNotIn("0", raw.count)
+        self.assertEqual(TaskTable(raw, "a").size(("0",)), 0)
+
     def test_schedule(self):
         for mode, versions in [("immediate", [0, 1, 2]), ("delayed", [0, 0, 0])]:
             p, events, table = Policy(), [], Table(g=2)

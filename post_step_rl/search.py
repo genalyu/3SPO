@@ -6,6 +6,26 @@ from .core import restore
 from .evaluate import parse, prompt
 
 
+class TaskTable:
+    """Namespace statistics alone. Prompts and simulator observations stay unchanged."""
+    def __init__(self, table, key):
+        if not isinstance(key, str) or not key:
+            raise ValueError("missing stable task identifier")
+        self.table, self.key, self.g = table, key, table.g
+
+    def path(self, states):
+        return tuple((self.key, s) for s in states)
+
+    def record(self, states, won):
+        self.table.record(self.path(states), won)
+
+    def rewards(self, states, children):
+        return self.table.rewards(self.path(states), [((self.key, s), won) for s, won in children])
+
+    def size(self, states):
+        return self.table.size(self.path(states))
+
+
 @dataclass(frozen=True)
 class Branch:
     states: tuple
@@ -15,7 +35,7 @@ class Branch:
 
 
 def search(game, task, table, policy, log, *, max_groups, mode="immediate",
-           backtrack=True, adaptive=True, max_outcomes=None, react=False):
+           backtrack=True, adaptive=True, max_outcomes=None, react=False, task_key=None):
     """Run a search up to a hard resource cutoff, counting only completed leaves.
 
     policy.sample returns an immutable group with texts and a version.
@@ -28,6 +48,8 @@ def search(game, task, table, policy, log, *, max_groups, mode="immediate",
         raise ValueError("Invalid schedule")
     if max_outcomes is not None and max_outcomes <= 0:
         raise ValueError("Nonpositive outcome budget")
+    if task_key is not None:
+        table = TaskTable(table, task_key)
     stack = [Branch((game.reset(task),))]
     pending = []
     stats = dict(groups=0, interactions=0, replays=0, outcomes=0, wins=0,

@@ -47,7 +47,11 @@ def get_args():
     p.add_argument("--reference-device", type=int, default=0)
     options(p)
     p.add_argument("--no-native-thinking", action="store_true")
+    p.add_argument("--task-statistics", action="store_true",
+                   help="Ablation only: isolate observation statistics by training task")
     args = p.parse_args()
+    if args.task_statistics and args.mode in ("grpo", "hgpo"):
+        p.error("trajectory methods have no state statistics")
     if args.no_native_thinking and not args.react:
         p.error("--no-native-thinking requires --react")
     if min(args.episodes, args.save_every, args.max_groups, args.learning_rate) <= 0:
@@ -104,6 +108,8 @@ def main():
     args = get_args()
     protocol = {k: v for k, v in vars(args).items() if k not in
                 ("root", "base", "output", "resume", "episodes", "save_every")}
+    if not args.task_statistics:
+        protocol.pop("task_statistics", None)
     protocol["model_config"] = (args.base / "config.json").read_text()
     table = from_args(args)
     tasks = games(args.root)["train"]
@@ -165,7 +171,8 @@ def main():
                 stats, stack, pending = search(
                     game, tasks[key], table, policy, record, max_groups=args.max_groups,
                     max_outcomes=args.leaf_cap, mode=args.mode, backtrack=not args.no_backtrack,
-                    adaptive=not args.uniform, react=args.react)
+                    adaptive=not args.uniform, react=args.react,
+                    task_key=key if args.task_statistics else None)
                 record(dict(event="boundary", stats=stats, pending=len(pending),
                             frontier=len(stack), version=policy.version))
                 if stack or pending:

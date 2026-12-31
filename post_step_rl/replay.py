@@ -105,7 +105,7 @@ def replay_episode(game, task, table, rows, decode, protocol, version=0):
         game, task, table, policy, compare, max_groups=protocol["max_groups"],
         mode=protocol["mode"], backtrack=not protocol["no_backtrack"],
         adaptive=not protocol["uniform"], max_outcomes=protocol["leaf_cap"],
-        react=protocol["react"])
+        react=protocol["react"], task_key=table.task if protocol.get("task_statistics") else None)
     require(not stack and not pending, "incomplete search")
     boundary = next(policy.rows)
     require(boundary["event"] == "boundary" and boundary["stats"] == stats, "boundary")
