@@ -4,7 +4,7 @@ import json
 from pathlib import Path
 
 from .alfworld import Game, games
-from .evaluate import parse, prompt
+from .grpo import project, question
 from .ledger import require
 from .trajectory_audit import audit
 from .train import schedule
@@ -22,12 +22,17 @@ def replay(rows, game, tasks, protocol, count, decode):
                 require((row["event"], row["task"], row["episode"], row["trajectory"]) ==
                         ("step", key, episode, i), "schedule")
                 choices = sorted(game.state.admissible_commands)
-                q = prompt(initial, history, obs, choices, react=protocol["react"])
+                q = question(game, initial, history, obs, choices, protocol["react"])
                 require(q == row["prompt"] and obs == row["anchor"], "context")
-                action = parse(decode(row["response_ids"]), choices) or "invalid action"
+                action, valid = project(game, decode(row["response_ids"]), choices)
+                if "win_reward" in protocol:
+                    require(row["format_valid"] == valid, "format penalty")
                 require(action == row["action"], "parsed action")
                 history.append((obs, action))
-                obs, won, done, _ = game.step(action)
+                obs, won, done, info = game.step(action)
+                if protocol.get("webshop"):
+                    require(info["task_score"] == row["task_score"] and
+                            info["terminal"] == row["terminal"], "shopping reward")
                 require((obs, won, done) == (row["observation"], row["won"], row["done"]), "transition")
                 if done:
                     lengths.append(len(history))
@@ -52,10 +57,15 @@ def main():
     with events.open() as stream:
         totals = audit(map(json.loads, stream), manifest)
     tok = AutoTokenizer.from_pretrained(args.tokenizer, local_files_only=True)
-    game = Game()
+    if manifest["protocol"].get("webshop"):
+        from .shop_game import training
+        tasks, game, digest = training(args.root)
+        require(digest == manifest["protocol"]["inventory"], "inventory")
+    else:
+        tasks, game = games(args.root)["train"], Game()
     try:
         with events.open() as stream:
-            episodes = replay(map(json.loads, stream), game, games(args.root)["train"],
+            episodes = replay(map(json.loads, stream), game, tasks,
                               manifest["protocol"], manifest["index"],
                               lambda ids: tok.decode(ids, skip_special_tokens=True))
         with args.output.open("x") as dest:

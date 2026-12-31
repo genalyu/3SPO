@@ -43,6 +43,8 @@ class TestTrajectory(unittest.TestCase):
         self.assertEqual([x["behavior"] for x in events[:-1]], [0]*4)
         self.assertEqual(events[-1]["generation"], 4)
         self.assertEqual(p.version, 1)
+        self.assertAlmostEqual(events[-1]["scores"][1], 9.9, places=5)
+        self.assertAlmostEqual(events[-1]["scores"][-1], -.1, places=5)
         self.assertGreater(actor.logits[1].item(), actor.logits[0].item())
         from .trajectory_audit import audit
         tokens = 0
@@ -50,10 +52,42 @@ class TestTrajectory(unittest.TestCase):
             if row["event"] == "step":
                 tokens += row["prompt_length"] + len(row["response_ids"])
             row.update(episode=0, task="x", tokens=tokens)
-        manifest = dict(protocol=dict(mode=method), index=1, version=1, tokens=tokens)
+        manifest = dict(protocol=dict(win_reward=10., invalid_penalty=.1, validity="format", mode=method), index=1, version=1, tokens=tokens)
         self.assertEqual(audit(events, manifest, n=2)["wins"], 1)
         for key, val in (("scores", [0.]*4), ("advantages", [0.]*4), ("version", 2)):
             with self.assertRaises(ValueError):
                 audit(events[:-1]+[{**events[-1],key:val}], manifest, n=2)
         with self.assertRaises(ValueError):
             audit(events[:-1], manifest, n=2)
+
+    def test_shopping_partial_and_validity(self):
+        from .test_policy import Tiny
+        from .policy import Group, Policy, logprobs
+        from .grpo import train_group
+        from .shop_game import ShopGame
+        from .test_shop_eval import Session
+        from .trajectory_audit import audit
+        for method in ("grpo", "hgpo"):
+            actor = Tiny()
+            p = Policy(None, actor, Tiny(), torch.optim.SGD(actor.parameters(), lr=.1))
+            events = []
+            def sample(q, n):
+                ids = torch.tensor([[0, 1]])
+                lp = logprobs(actor, ids, 1).detach()
+                return Group(0, ("answer",), ids, torch.ones_like(lp, dtype=torch.bool), lp, lp)
+            p.sample = sample
+            env = ShopGame(Session(), lambda texts: (["click[buy now]"], [0]),
+                           ("{task_description}", "{action_history}"))
+            self.assertEqual(train_group(env, 1, p, events.append, n=2, method=method), 0)
+            for row in events:
+                row.update(episode=0, task="00001")
+                row.setdefault("tokens", 8)
+            manifest = dict(protocol=dict(mode=method, webshop=True, win_reward=10.,
+                            invalid_penalty=.1, validity="format"), tokens=8, index=1, version=1)
+            report = audit(events, manifest, n=2)
+            self.assertEqual(report["invalid"], 4)
+            self.assertEqual(events[1]["task_score"], .6)
+            self.assertEqual(report["wins"], 0)
+            events[1]["task_score"] = 1.
+            with self.assertRaises(ValueError):
+                audit(events, manifest, n=2)

@@ -11,6 +11,11 @@ from .ledger import require
 
 def audit(rows, final, previous=None, n=8):
     protocol = final["protocol"]
+    shop = protocol.get("webshop", False)
+    scaled = "win_reward" in protocol
+    if shop or scaled:
+        require(protocol.get("win_reward") == 10 and protocol.get("invalid_penalty") == .1
+                and protocol.get("validity") == "format", "reward protocol")
     method = protocol["mode"]
     require(method in ("grpo", "hgpo"), "method")
     start = previous or dict(index=0, tokens=0, version=0, protocol=protocol)
@@ -35,11 +40,18 @@ def audit(rows, final, previous=None, n=8):
             else:
                 require(row["anchor"] == last, "observation")
             paths[i].append(row["anchor"])
-            invalid[i].append(row["action"] == "invalid action")
-            require(row["step"] == len(paths[i]) <= 50, "step order")
+            if scaled:
+                require(type(row["format_valid"]) is bool, "format")
+            invalid[i].append(not row["format_valid"] if scaled else row["action"] == "invalid action")
+            if shop:
+                score = row["task_score"]
+                require(0 <= score <= 1 and (not score or row["terminal"]) and
+                        row["won"] == int(score == 1) and
+                        row["done"] == (row["terminal"] or row["step"] == 30), "shopping score")
+            require(row["step"] == len(paths[i]) <= (30 if shop else 50), "step order")
             last = row["observation"]
             p, g = row["prompt_length"], len(row["response_ids"])
-            require(1 <= p <= 2048 and 1 <= g <= 512, "length")
+            require(1 <= p <= (4096 if shop else 2048) and 1 <= g <= 512, "length")
             for k in ("behavior_lp", "reference_lp"):
                 require(len(row[k]) == g and all(math.isfinite(x) for x in row[k]), k)
             tokens += p + g
@@ -55,8 +67,9 @@ def audit(rows, final, previous=None, n=8):
             require(row["method"] == method and len(outcomes) == n and
                     outcomes == row["outcomes"] and list(map(len, paths)) == row["lengths"]
                     and row["generation"] == generated, "incomplete group")
-            expected = (advantages(outcomes, invalid) if method == "grpo" else
-                        history_advantages(paths, outcomes, invalid))
+            rewards = [protocol.get("win_reward", 1.) * x for x in outcomes]
+            expected = (advantages(rewards, invalid) if method == "grpo" else
+                        history_advantages(paths, rewards, invalid))
             for k, value in zip(("scores", "advantages"), expected):
                 actual = torch.tensor(row[k], dtype=torch.float32)
                 require(actual.shape == value.shape and torch.allclose(actual, value, atol=1e-6), k)

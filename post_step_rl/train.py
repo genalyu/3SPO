@@ -51,8 +51,8 @@ def get_args():
                    help="Ablation only: isolate observation statistics by training task")
     p.add_argument("--webshop", action="store_true")
     args = p.parse_args()
-    if args.webshop and (args.react or args.mode in ("grpo", "hgpo")):
-        p.error("WebShop search uses its own templates and projection")
+    if args.webshop and args.react:
+        p.error("WebShop uses its own templates and projection")
     if args.task_statistics and args.mode in ("grpo", "hgpo"):
         p.error("trajectory methods have no state statistics")
     if args.no_native_thinking and not args.react:
@@ -113,11 +113,13 @@ def main():
                 ("root", "base", "output", "resume", "episodes", "save_every")}
     if not args.task_statistics:
         protocol.pop("task_statistics", None)
+    if args.mode in ("grpo", "hgpo"):
+        protocol.update(win_reward=10., invalid_penalty=.1, validity="format")
     protocol["model_config"] = (args.base / "config.json").read_text()
     table = from_args(args)
     if args.webshop:
         from .shop_game import training
-        tasks, game, protocol["inventory"] = training(args.root)
+        tasks, game, protocol["inventory"] = training(args.root, args.parallel_trajectories)
     else:
         protocol.pop("webshop", None)
         tasks = games(args.root)["train"]

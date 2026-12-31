@@ -1,4 +1,5 @@
 """Trajectory GRPO for ALFWorld with cross-step normalization per task."""
+import re
 import torch
 from .evaluate import parse, prompt
 from .policy import score_rows
@@ -23,6 +24,20 @@ def token_loss(lp, old, ref, mask, advantage, clip=.2, beta=.01):
                                        ratio.clamp(1-clip, 1+clip) * advantage)).sum()
 
 
+def question(game, initial, history, obs, choices, react):
+    if hasattr(game, "question"):
+        return game.question(history, obs)
+    return prompt(initial, history, obs, choices, react=react)
+
+
+def project(game, text, choices):
+    if hasattr(game, "parse"):
+        return game.parse(text)
+    valid = ("<action>" in text.lower() and "</action>" in text.lower() and
+             "<think>" in text and "</think>" in text and not re.search(r"[\u4e00-\u9fff]", text))
+    return parse(text, choices) or "invalid action", valid
+
+
 def collect(games, task, policy):
     """Advance each independent game once per batch and retain trajectory order."""
     if len(set(map(id, games))) != len(games):
@@ -34,17 +49,17 @@ def collect(games, task, policy):
     active = list(range(len(games)))
     while active:
         choices = [sorted(games[i].state.admissible_commands) for i in active]
-        prompts = [prompt(initial[i], history[i], obs[i], a, react=policy.react)
+        prompts = [question(games[i], initial[i], history[i], obs[i], a, react=policy.react)
                    for i, a in zip(active, choices)]
         batch = policy.sample_many(prompts)
         if len(batch) != len(active):
             raise ValueError("incomplete rollout batch")
         remaining = []
         for i, q, a, sample in zip(active, prompts, choices, batch):
-            action = parse(sample.texts[0], a) or "invalid action"
+            action, valid = project(games[i], sample.texts[0], a)
             history[i].append((obs[i], action))
-            next_obs, won, done, _ = games[i].step(action)
-            paths[i].append((obs[i], q, sample, action, next_obs, won, done))
+            next_obs, won, done, info = games[i].step(action)
+            paths[i].append((obs[i], q, sample, action, next_obs, won, done, valid, info))
             obs[i] = next_obs
             if not done:
                 remaining.append(i)
@@ -74,20 +89,21 @@ def train_group(game, task, policy, log, n=8, penalty=.1, method="grpo"):
             anchors[-1].append(obs)
             if paths is None:
                 choices = sorted(game.state.admissible_commands)
-                q = prompt(initial, history, obs, choices, react=policy.react)
+                q = question(game, initial, history, obs, choices, react=policy.react)
                 sample = policy.sample(q, 1)
-                action = parse(sample.texts[0], choices) or "invalid action"
-                next_obs, won, done, _ = game.step(action)
+                action, valid = project(game, sample.texts[0], choices)
+                next_obs, won, done, info = game.step(action)
             else:
-                _, q, sample, action, next_obs, won, done = paths[trajectory][len(history)]
+                _, q, sample, action, next_obs, won, done, valid, info = paths[trajectory][len(history)]
             if sample.version != start or len(sample.texts) != 1:
                 raise RuntimeError("inconsistent behavior policy")
-            flags.append(action == "invalid action")
+            flags.append(not valid)
             history.append((obs, action))
             obs = next_obs
             samples.append(sample)
             counter += sample.ids.shape[1]-sample.mask.shape[1]+int(sample.mask.sum())
-            log(dict(event="step", tokens=counter, trajectory=trajectory, step=len(history), anchor=anchors[-1][-1], prompt=q,
+            log(dict(event="step", tokens=counter, format_valid=valid,
+                     **({"task_score": info["task_score"], "terminal": info["terminal"]} if hasattr(game if paths is None else game[trajectory], "question") else {}), trajectory=trajectory, step=len(history), anchor=anchors[-1][-1], prompt=q,
                      action=action, observation=obs, done=done, won=won, behavior=start,
                      prompt_length=sample.ids.shape[1]-sample.mask.shape[1],
                      response_ids=sample.ids[:, -sample.mask.shape[1]:][sample.mask].tolist(),
@@ -99,11 +115,12 @@ def train_group(game, task, policy, log, n=8, penalty=.1, method="grpo"):
                 break
     if paths is not None and counter != policy.tokens:
         raise ValueError("batch token mismatch")
+    rewards = [10. * won for won in outcomes]
     if method == "hgpo":
         from .hgpo import history_advantages
-        scores, adv = history_advantages(anchors, outcomes, invalid, penalty=penalty)
+        scores, adv = history_advantages(anchors, rewards, invalid, penalty=penalty)
     else:
-        scores, adv = advantages(outcomes, invalid, penalty)
+        scores, adv = advantages(rewards, invalid, penalty)
     total = sum(int(s.mask.sum()) for s in samples)
     device = policy.actor.device
     policy.opt.zero_grad(set_to_none=True)

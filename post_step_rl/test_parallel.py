@@ -50,6 +50,6 @@ class TestParallel(unittest.TestCase):
         self.assertEqual(calls, [2,1])
         self.assertEqual([r["tokens"] for r in records], [4,6,8,8])
         self.assertEqual([r["response_ids"] for r in records[:-1]], [[1,2],[2],[2]])
-        report = audit(records, dict(protocol=dict(mode="grpo"), index=1, version=1, tokens=8), n=2)
+        report = audit(records, dict(protocol=dict(win_reward=10., invalid_penalty=.1, validity="format", mode="grpo"), index=1, version=1, tokens=8), n=2)
         self.assertEqual(report["generation"], 4)
         self.assertGreater(actor.logits[1].item(), actor.logits[2].item())

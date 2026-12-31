@@ -41,7 +41,7 @@ class ShopGame:
         self.session.env.close()
 
 
-def training(root):
+def training(root, parallel=False):
     from .shop_prompt import WEBSHOP_TEMPLATE_NO_HIS, WEBSHOP_TEMPLATE
     from .shop_projection import webshop_projection
     env = create()
@@ -49,6 +49,13 @@ def training(root):
     expected = json.loads((root/"inventory.json").read_text())
     if any(expected[k] != value for k, value in manifest.items()):
         raise ValueError("training inventory drift")
-    session = Session(env, manifest["sha256"], "train")
-    game = ShopGame(session, webshop_projection, (WEBSHOP_TEMPLATE_NO_HIS, WEBSHOP_TEMPLATE))
+    def wrap(client):
+        session = Session(client, manifest["sha256"], "train")
+        return ShopGame(session, webshop_projection, (WEBSHOP_TEMPLATE_NO_HIS, WEBSHOP_TEMPLATE))
+    if parallel:
+        from web_agent_site.envs import WebAgentTextEnv
+        game = [wrap(WebAgentTextEnv(server=env.server, seed=42, observation_mode="text",
+                                     session_prefix=f"train{i}_")) for i in range(8)]
+    else:
+        game = wrap(env)
     return {str(i).zfill(5): i for i in range(500, 12087)}, game, manifest["sha256"]
