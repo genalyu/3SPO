@@ -91,15 +91,16 @@ def replay_episode(game, task, table, rows, decode, protocol, version=0):
                 continue
             require(row[key] == (list(value) if isinstance(value, tuple) else value), key)
         if row["event"] == "group":
-            valid = [a for a in row["actions"] if a != "invalid action"]
+            flags = row.get("valid", [a != "invalid action" for a in row["actions"]])
+            valid = [a for a, ok in zip(row["actions"], flags) if ok]
             counter["invalid"] += len(row["actions"]) - len(valid)
             counter["duplicates"] += len(valid) - len(set(valid))
             counter["all_invalid"] += int(not valid)
             counter["at_limit"] += row["lengths"].count(512)
-            counter["top_invalid"] += row["actions"][row["order"][0]] == "invalid action"
+            counter["top_invalid"] += not flags[row["order"][0]]
             counter["winning_candidates"] += sum(row["won"])
         elif row["event"] == "outcome":
-            counter["at_horizon"] += len(row["actions"]) == 50
+            counter["at_horizon"] += len(row["actions"]) == (30 if protocol.get("webshop") else 50)
 
     stats, stack, pending = search(
         game, task, table, policy, compare, max_groups=protocol["max_groups"],
@@ -124,11 +125,16 @@ def main():
     require(not protocol.get("resume"), "full history required")
     table = GateAudit(from_args(SimpleNamespace(**protocol)))
     tok = AutoTokenizer.from_pretrained(args.tokenizer, local_files_only=True)
-    tasks = games(args.root)["train"]
+    if protocol.get("webshop"):
+        from .shop_game import training
+        tasks, game, digest = training(args.root)
+        require(digest == protocol["inventory"], "shopping inventory")
+    else:
+        tasks = games(args.root)["train"]
+        game = Game()
     events = args.run / "events.jsonl"
     with events.open() as stream:
         totals = audit(map(json.loads, stream), manifest)
-    game = Game()
     try:
         import random
         rng, keys = random.Random(protocol["seed"]), sorted(tasks)

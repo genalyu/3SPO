@@ -89,7 +89,10 @@ def search(game, task, table, policy, log, *, max_groups, mode="immediate",
         stats["replays"] += len(node.actions)
         choices = sorted(game.state.admissible_commands)
         history = list(zip(node.states[:-1], node.actions))
-        question = prompt(node.states[0], history, node.states[-1], choices, react=react)
+        shopping = hasattr(game, "question")
+        question = (game.question(history, node.states[-1]) if shopping else
+                    prompt(node.states[0], history, node.states[-1], choices, react=react))
+        details = dict(valid=[], scores=[], ended=[]) if shopping else {}
         samples = policy.sample(question, n)
         if samples.version != policy.version or len(samples.texts) != n:
             raise RuntimeError("Stale or incomplete group")
@@ -100,8 +103,15 @@ def search(game, task, table, policy, log, *, max_groups, mode="immediate",
                 stats["replays"] += len(node.actions)
                 if choices != sorted(game.state.admissible_commands):
                     raise RuntimeError("Restored action set differs")
-            action = parse(text, choices) or "invalid action"
-            obs, won, done, _ = game.step(action)
+            if shopping:
+                action, valid = game.parse(text)
+                details["valid"].append(valid)
+            else:
+                action = parse(text, choices) or "invalid action"
+            obs, won, done, info = game.step(action)
+            if shopping:
+                details["scores"].append(info["task_score"])
+                details["ended"].append(info["terminal"])
             children.append(Branch(node.states + (obs,), node.actions + (action,), won, done))
             stats["interactions"] += 1
         rewards = tuple(table.rewards(node.states, [(b.states[-1], b.won) for b in children]))
@@ -115,7 +125,7 @@ def search(game, task, table, policy, log, *, max_groups, mode="immediate",
                          behavior=samples.version, prompt=question, prefix=node.actions,
                          rewards=rewards, actions=[c.actions[-1] for c in children],
                          observations=[c.states[-1] for c in children],
-                         terminal=[c.done for c in children], won=[c.won for c in children]))
+                         terminal=[c.done for c in children], won=[c.won for c in children], **details))
                 raise
         else:
             pending.append((samples, rewards))
@@ -129,7 +139,7 @@ def search(game, task, table, policy, log, *, max_groups, mode="immediate",
                  prompt=question, prefix=node.actions, rewards=rewards, order=order,
                  actions=[c.actions[-1] for c in children],
                  observations=[c.states[-1] for c in children],
-                 terminal=[c.done for c in children], won=[c.won for c in children]))
+                 terminal=[c.done for c in children], won=[c.won for c in children], **details))
         stats["groups"] += 1
     if not stack:
         if mode == "batch" and pending:

@@ -29,9 +29,17 @@ def audit(rows, final, previous=None):
         kind = row["event"]
         if kind == "group":
             lengths = row["lengths"]
+            if protocol.get("webshop"):
+                require(all(len(row[k]) == len(lengths) for k in
+                            ("valid", "scores", "ended", "won", "terminal")), "shop group")
+                for score, won, ended, done, valid in zip(row["scores"], row["won"],
+                        row["ended"], row["terminal"], row["valid"]):
+                    require(type(valid) is bool and type(ended) is bool and
+                            0 <= score <= 1 and (not score or ended) and won == int(score == 1)
+                            and done == (ended or len(row["prefix"]) == 29), "shop outcome")
             n, m = len(lengths), sum(lengths)
             require(n and all(1 <= x <= 512 for x in lengths) and
-                    1 <= row["prompt_length"] <= 2048, "lengths")
+                    1 <= row["prompt_length"] <= (4096 if protocol.get("webshop") else 2048), "lengths")
             require(all(len(row[k]) == n for k in
                         ("rewards", "actions", "observations", "terminal", "won")), "group size")
             require(all(len(row[k]) == m for k in

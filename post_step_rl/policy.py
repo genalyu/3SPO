@@ -57,9 +57,10 @@ def score_rows(model, ids, mask, *, recompute=False):
 
 
 class Policy:
-    def __init__(self, tokenizer, actor, reference, optimizer, *, react=False, no_native_thinking=False, reuse_scores=False):
+    def __init__(self, tokenizer, actor, reference, optimizer, *, react=False, no_native_thinking=False, reuse_scores=False, max_prompt=2048):
         if actor is reference:
             raise ValueError("The reference must be an independent model")
+        self.max_prompt = max_prompt
         self.react = react
         self.native_thinking = react and not no_native_thinking
         self.tok = tokenizer
@@ -76,7 +77,7 @@ class Policy:
         self._cached = None
         prompt = render(self.tok, question, self.native_thinking)
         ids = self.tok(prompt, return_tensors="pt", add_special_tokens=False,
-                       truncation=True, max_length=2048).input_ids.to(self.actor.device)
+                       truncation=True, max_length=self.max_prompt).input_ids.to(self.actor.device)
         stop = self.actor.generation_config.eos_token_id
         stops = stop if isinstance(stop, list) else [stop]
         config = GenerationConfig(do_sample=True, temperature=1., top_k=0, top_p=1.,
@@ -103,7 +104,7 @@ class Policy:
         if self.reuse_scores or not questions or self.tok.padding_side != "left":
             raise ValueError("need left-padded prompts and detached rollout scores")
         enc = self.tok([render(self.tok, q, self.native_thinking) for q in questions],
-                       return_tensors="pt", padding=True, truncation=True, max_length=2048,
+                       return_tensors="pt", padding=True, truncation=True, max_length=self.max_prompt,
                        add_special_tokens=False, return_token_type_ids=False)
         ids = enc.input_ids.to(self.actor.device)
         attention = enc.attention_mask.to(self.actor.device)

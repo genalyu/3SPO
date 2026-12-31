@@ -49,7 +49,10 @@ def get_args():
     p.add_argument("--no-native-thinking", action="store_true")
     p.add_argument("--task-statistics", action="store_true",
                    help="Ablation only: isolate observation statistics by training task")
+    p.add_argument("--webshop", action="store_true")
     args = p.parse_args()
+    if args.webshop and (args.react or args.mode in ("grpo", "hgpo")):
+        p.error("WebShop search uses its own templates and projection")
     if args.task_statistics and args.mode in ("grpo", "hgpo"):
         p.error("trajectory methods have no state statistics")
     if args.no_native_thinking and not args.react:
@@ -112,9 +115,14 @@ def main():
         protocol.pop("task_statistics", None)
     protocol["model_config"] = (args.base / "config.json").read_text()
     table = from_args(args)
-    tasks = games(args.root)["train"]
-    if len(tasks) != 3553:
-        raise ValueError("wrong training split")
+    if args.webshop:
+        from .shop_game import training
+        tasks, game, protocol["inventory"] = training(args.root)
+    else:
+        protocol.pop("webshop", None)
+        tasks = games(args.root)["train"]
+        if len(tasks) != 3553:
+            raise ValueError("wrong training split")
     random.seed(args.seed)
     torch.manual_seed(args.seed)
     args.output.mkdir(parents=True, exist_ok=False)
@@ -129,11 +137,13 @@ def main():
     optimizer = (MasterAdamW(actor.parameters(), args.learning_rate) if args.fp32_master else
                  torch.optim.AdamW(actor.parameters(), lr=args.learning_rate, weight_decay=0., foreach=False))
     policy = Recorder(tok, actor, reference, optimizer, react=args.react,
+                      max_prompt=4096 if args.webshop else 2048,
                       no_native_thinking=args.no_native_thinking, reuse_scores=args.mode == "immediate")
     first = resume(policy, table, args.resume, protocol) if args.resume else 0
     if first >= args.episodes:
         raise ValueError("no new episodes")
-    game = [Game() for _ in range(8)] if args.parallel_trajectories else Game()
+    if not args.webshop:
+        game = [Game() for _ in range(8)] if args.parallel_trajectories else Game()
     start = time.monotonic()
     try:
         with (args.output / "events.jsonl").open("x") as events:
