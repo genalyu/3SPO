@@ -56,6 +56,26 @@ def score_rows(model, ids, mask, *, recompute=False):
     return torch.cat(result)
 
 
+def checkpoint_decoder(actor):
+    """Bound long-prompt backward memory without changing eval or generation."""
+    from functools import wraps
+
+    def wrap(forward):
+        @wraps(forward)
+        def call(*args, **kwargs):
+            if not torch.is_grad_enabled():
+                return forward(*args, **kwargs)
+            return checkpoint(forward, *args, use_reentrant=False, **kwargs)
+        return call
+
+    layers = actor.model.language_model.layers
+    if not layers or getattr(actor, "_checkpointed_decoder", False):
+        raise ValueError("missing or already wrapped decoder")
+    for layer in layers:
+        layer.forward = wrap(layer.forward)
+    actor._checkpointed_decoder = True
+
+
 class Policy:
     def __init__(self, tokenizer, actor, reference, optimizer, *, react=False, no_native_thinking=False, reuse_scores=False, max_prompt=2048):
         if actor is reference:

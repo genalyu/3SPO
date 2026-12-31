@@ -17,6 +17,41 @@ class Tiny(torch.nn.Module):
 
 
 class TestPolicy(unittest.TestCase):
+    def test_nested_decoder_checkpoint(self):
+        from .policy import checkpoint_decoder
+
+        class Decoder(Tiny):
+            def __init__(self):
+                super().__init__()
+                self.model = torch.nn.Module()
+                self.model.language_model = torch.nn.Module()
+                self.model.language_model.layers = torch.nn.ModuleList(
+                    [torch.nn.Linear(3, 3), torch.nn.Linear(3, 3)])
+
+            def forward(self, input_ids, use_cache, logits_to_keep):
+                x = torch.nn.functional.one_hot(input_ids, 3).float()
+                for layer in self.model.language_model.layers:
+                    x = torch.tanh(layer(input=x))
+                return SimpleNamespace(logits=x[:, -logits_to_keep:])
+
+        actor = Decoder().eval()
+        ids = torch.tensor([[1, 2, 0, 1], [0, 1, 2, 0]])
+        mask = torch.tensor([[True, True], [True, False]])
+        def gradients():
+            actor.zero_grad(set_to_none=True)
+            output = score_rows(actor, ids, mask, recompute=True)
+            output.sum().backward()
+            return [output.detach()] + [p.grad.clone() for p in actor.model.parameters()]
+        before = gradients()
+        keys = list(actor.state_dict())
+        checkpoint_decoder(actor)
+        for a, b in zip(before, gradients()):
+            torch.testing.assert_close(a, b, rtol=0, atol=0)
+        with torch.no_grad():
+            torch.testing.assert_close(before[0], score_rows(actor, ids, mask))
+        self.assertEqual(list(actor.state_dict()), keys)
+        self.assertFalse(actor.training)
+
     def test_mask(self):
         tokens = torch.tensor([[1, 2, 0], [1, 1, 1], [0, 0, 0]])
         self.assertEqual(action_mask(tokens, [0, 2]).tolist(),
