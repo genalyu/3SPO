@@ -17,6 +17,9 @@ def audit(rows, final, previous=None, n=8):
         require(protocol.get("win_reward") == 10 and protocol.get("invalid_penalty") == .1
                 and protocol.get("validity") == "format", "reward protocol")
     method = protocol["mode"]
+    mode = protocol.get("hgpo_mode", "mean_std_norm")
+    if method == "hgpo":
+        require(mode == ("mean_norm" if shop else "mean_std_norm"), "HGPO normalization")
     require(method in ("grpo", "hgpo"), "method")
     start = previous or dict(index=0, tokens=0, version=0, protocol=protocol)
     require(start["protocol"] == protocol, "protocol changed")
@@ -69,7 +72,7 @@ def audit(rows, final, previous=None, n=8):
                     and row["generation"] == generated, "incomplete group")
             rewards = [protocol.get("win_reward", 1.) * x for x in outcomes]
             expected = (advantages(rewards, invalid) if method == "grpo" else
-                        history_advantages(paths, rewards, invalid))
+                        history_advantages(paths, rewards, invalid, mode=mode))
             for k, value in zip(("scores", "advantages"), expected):
                 actual = torch.tensor(row[k], dtype=torch.float32)
                 require(actual.shape == value.shape and torch.allclose(actual, value, atol=1e-6), k)

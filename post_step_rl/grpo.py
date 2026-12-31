@@ -118,7 +118,9 @@ def train_group(game, task, policy, log, n=8, penalty=.1, method="grpo"):
     rewards = [10. * won for won in outcomes]
     if method == "hgpo":
         from .hgpo import history_advantages
-        scores, adv = history_advantages(anchors, rewards, invalid, penalty=penalty)
+        client = game[0] if isinstance(game, list) else game
+        mode = "mean_norm" if hasattr(client, "question") else "mean_std_norm"
+        scores, adv = history_advantages(anchors, rewards, invalid, penalty=penalty, mode=mode)
     else:
         scores, adv = advantages(rewards, invalid, penalty)
     total = sum(int(s.mask.sum()) for s in samples)

@@ -82,10 +82,14 @@ class TestTrajectory(unittest.TestCase):
             for row in events:
                 row.update(episode=0, task="00001")
                 row.setdefault("tokens", 8)
-            manifest = dict(protocol=dict(mode=method, webshop=True, win_reward=10.,
+            manifest = dict(protocol=dict(mode=method, webshop=True, hgpo_mode="mean_norm", win_reward=10.,
                             invalid_penalty=.1, validity="format"), tokens=8, index=1, version=1)
             report = audit(events, manifest, n=2)
             self.assertEqual(report["invalid"], 4)
+            if method == "hgpo":
+                wrong = dict(manifest, protocol=dict(manifest["protocol"], hgpo_mode="mean_std_norm"))
+                with self.assertRaisesRegex(ValueError, "HGPO normalization"):
+                    audit(events, wrong, n=2)
             self.assertEqual(events[1]["task_score"], .6)
             self.assertEqual(report["wins"], 0)
             events[1]["task_score"] = 1.

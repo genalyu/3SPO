@@ -115,6 +115,8 @@ def main():
         protocol.pop("task_statistics", None)
     if args.mode in ("grpo", "hgpo"):
         protocol.update(win_reward=10., invalid_penalty=.1, validity="format")
+    if args.mode == "hgpo":
+        protocol["hgpo_mode"] = "mean_norm" if args.webshop else "mean_std_norm"
     protocol["model_config"] = (args.base / "config.json").read_text()
     table = from_args(args)
     if args.webshop:
