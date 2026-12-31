@@ -1,0 +1,28 @@
+import unittest
+from types import SimpleNamespace
+
+from .audit import audit
+from .evaluate import prompt
+
+
+class Stub:
+    def reset(self, task):
+        self.state = SimpleNamespace(admissible_commands=["go"])
+        return "room"
+
+    def step(self, action):
+        return "end", 1, True, {}
+
+
+class TestAudit(unittest.TestCase):
+    def test_validate_and_reject_corruption(self):
+        step = dict(prompt=prompt("room", [], "room", ["go"]), executed="go", action="go",
+                    done=True, won=1, observation="end", prompt_tokens=5, generation_tokens=3)
+        row = dict(task="one", seed=1, split="valid_seen", steps=[step], success=1)
+        def run(rows):
+            return audit({"one": 1}, rows, "valid_seen", 1, Stub())
+        self.assertEqual(run([row])["tokens"], 8)
+        for rows in [[], [row, row], [dict(row, success=0)], [dict(row, seed=2)],
+                     [dict(row, steps=[dict(step, observation="other")])]]:
+            with self.assertRaises(ValueError):
+                run(rows)
