@@ -14,15 +14,19 @@ class Branch:
 
 
 def search(game, task, table, policy, log, *, max_groups, mode="immediate",
-           backtrack=True, adaptive=True):
+           backtrack=True, adaptive=True, max_outcomes=None, react=False):
     """Run a search up to a hard resource cutoff, counting only completed leaves.
 
     policy.sample returns an immutable group with texts and a version.
     policy.learn consumes stored samples and frozen rewards. An interrupted
     frontier is returned to the caller and never described as exhausted.
+    A separately requested leaf cap ends a bounded search, records discarded
+    branches, and flushes delayed updates. Use None for full DFS exhaustion.
     """
     if mode not in ("immediate", "delayed") or max_groups < 1:
         raise ValueError("Invalid schedule")
+    if max_outcomes is not None and max_outcomes <= 0:
+        raise ValueError("Nonpositive outcome budget")
     stack = [Branch((game.reset(task),))]
     pending = []
     stats = dict(groups=0, interactions=0, replays=0, outcomes=0, wins=0,
@@ -35,7 +39,12 @@ def search(game, task, table, policy, log, *, max_groups, mode="immediate",
             raise RuntimeError("Missing policy update")
         stats["updates"] += 1
 
+    stats["discarded"] = 0
     while stack:
+        if max_outcomes is not None and stats["outcomes"] >= max_outcomes:
+            stats["discarded"] = len(stack)
+            stack.clear()
+            break
         node = stack.pop()
         if node.done:
             table.record(node.states, node.won)
@@ -56,7 +65,7 @@ def search(game, task, table, policy, log, *, max_groups, mode="immediate",
         stats["replays"] += len(node.actions)
         choices = sorted(game.state.admissible_commands)
         history = list(zip(node.states[:-1], node.actions))
-        question = prompt(node.states[0], history, node.states[-1], choices)
+        question = prompt(node.states[0], history, node.states[-1], choices, react=react)
         samples = policy.sample(question, n)
         if samples.version != policy.version or len(samples.texts) != n:
             raise RuntimeError("Stale or incomplete group")
@@ -91,5 +100,6 @@ def search(game, task, table, policy, log, *, max_groups, mode="immediate",
         for samples, rewards in pending:
             learn(samples, rewards)
         pending.clear()
-    stats["complete"] = not stack
+    stats["complete"] = not stack and not stats["discarded"]
+    stats["budget_end"] = bool(stats["discarded"])
     return stats, stack, pending

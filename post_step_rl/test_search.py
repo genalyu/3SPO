@@ -56,3 +56,15 @@ class TestSearch(unittest.TestCase):
         self.assertEqual(len(pending), 1)
         self.assertEqual(s["updates"], 0)
         self.assertEqual(table.count["0"], 0)
+
+    def test_explicit_leaf_budget(self):
+        p = Policy()
+        stats, stack, pending = search(Game(), "x", Table(g=2), p, lambda e: None,
+                                       max_groups=5, mode="delayed", max_outcomes=1)
+        self.assertFalse(stats["complete"])
+        self.assertTrue(stats["budget_end"])
+        self.assertEqual(stats["discarded"], 2)
+        self.assertEqual(stats["wins"], 1)
+        self.assertFalse(stack or pending)
+        self.assertEqual(p.versions, [0, 0])
+        self.assertEqual(p.version, 2)

@@ -37,9 +37,10 @@ def logprobs(model, ids, width):
 
 
 class Policy:
-    def __init__(self, tokenizer, actor, reference, optimizer):
+    def __init__(self, tokenizer, actor, reference, optimizer, *, react=False):
         if actor is reference:
             raise ValueError("The reference must be an independent model")
+        self.react = react
         self.tok = tokenizer
         self.actor = actor.eval()
         self.reference = reference.eval().requires_grad_(False)
@@ -49,7 +50,7 @@ class Policy:
 
     @torch.no_grad()
     def sample(self, question, n):
-        prompt = render(self.tok, question)
+        prompt = render(self.tok, question, self.react)
         ids = self.tok(prompt, return_tensors="pt", add_special_tokens=False,
                        truncation=True, max_length=2048).input_ids.to(self.actor.device)
         stop = self.actor.generation_config.eos_token_id
