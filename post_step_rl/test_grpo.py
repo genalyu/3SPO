@@ -44,3 +44,16 @@ class TestTrajectory(unittest.TestCase):
         self.assertEqual(events[-1]["generation"], 4)
         self.assertEqual(p.version, 1)
         self.assertGreater(actor.logits[1].item(), actor.logits[0].item())
+        from .trajectory_audit import audit
+        tokens = 0
+        for row in events:
+            if row["event"] == "step":
+                tokens += row["prompt_length"] + len(row["response_ids"])
+            row.update(episode=0, task="x", tokens=tokens)
+        manifest = dict(protocol=dict(mode=method), index=1, version=1, tokens=tokens)
+        self.assertEqual(audit(events, manifest, n=2)["wins"], 1)
+        for key, val in (("scores", [0.]*4), ("advantages", [0.]*4), ("version", 2)):
+            with self.assertRaises(ValueError):
+                audit(events[:-1]+[{**events[-1],key:val}], manifest, n=2)
+        with self.assertRaises(ValueError):
+            audit(events[:-1], manifest, n=2)

@@ -48,7 +48,7 @@ def train_group(game, task, policy, log, n=8, penalty=.1, method="grpo"):
             history.append((obs, action))
             obs, won, done, _ = game.step(action)
             samples.append(sample)
-            log(dict(event="step", trajectory=trajectory, step=len(history), prompt=q,
+            log(dict(event="step", trajectory=trajectory, step=len(history), anchor=anchors[-1][-1], prompt=q,
                      action=action, observation=obs, done=done, won=won, behavior=start,
                      prompt_length=sample.ids.shape[1]-sample.mask.shape[1],
                      response_ids=sample.ids[:, -sample.mask.shape[1]:][sample.mask].tolist(),
