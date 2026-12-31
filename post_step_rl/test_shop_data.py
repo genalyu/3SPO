@@ -27,3 +27,20 @@ class CatalogTransfer(unittest.TestCase):
             path.write_bytes(b"123457")
             with self.assertRaises(ValueError):
                 fetch(path, len(data), digest, get)
+
+    def test_reject_wrong_range_and_retry_other_host(self):
+        with tempfile.TemporaryDirectory() as root:
+            path = Path(root) / "data.json"
+            get = MagicMock()
+            wrong, correct = MagicMock(), MagicMock()
+            wrong.status_code = correct.status_code = 206
+            wrong.headers = {"Content-Range": "bytes 1-3/4"}
+            correct.headers = {"Content-Range": "bytes 0-3/4"}
+            correct.iter_content.return_value = [b"abcd"]
+            get.return_value.__enter__.side_effect = [wrong, correct]
+            from unittest.mock import patch
+            with patch("time.sleep"):
+                fetch(path, 4, hashlib.sha256(b"abcd").hexdigest(), get)
+            self.assertEqual(path.read_bytes(), b"abcd")
+            self.assertNotEqual(get.call_args_list[0].args[0].split("/")[2],
+                                get.call_args_list[1].args[0].split("/")[2])

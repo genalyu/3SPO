@@ -39,13 +39,18 @@ def fetch(path, size, expected, get=requests.get):
     tmp.touch(exist_ok=True)
     while tmp.stat().st_size < size:
         offset = tmp.stat().st_size
-        end = min(offset + (32 << 20), size) - 1
-        for attempt in range(10):
-            src = SOURCES[attempt % len(SOURCES)]
-            url = f"https://huggingface.co/datasets/{src}/{path.name}"
+        end = min(offset + (8 << 20), size) - 1
+        for attempt in range(12):
+            src = SOURCES[(attempt // 2) % len(SOURCES)]
+            host = ("hf-mirror.com", "huggingface.co")[attempt % 2]
+            url = f"https://{host}/datasets/{src}/{path.name}?download=true&offset={offset}"
             headers = {"Accept-Encoding": "identity", "Range": f"bytes={offset}-{end}"}
+            if size == FILES["items_human_ins.json"][0] and not offset and attempt < 4:
+                del headers["Range"]
+            status = 0
             try:
                 with get(url, headers=headers, stream=True, timeout=(15, 90)) as r:
+                    status = r.status_code
                     r.raise_for_status()
                     if r.status_code == 206:
                         if r.headers.get("Content-Range") != f"bytes {offset}-{end}/{size}":
@@ -63,12 +68,15 @@ def fetch(path, size, expected, get=requests.get):
                     if tmp.stat().st_size != limit:
                         raise ValueError("short response")
                 break
-            except (requests.RequestException, ValueError):
+            except (requests.RequestException, ValueError) as exc:
+                print("retry", attempt, offset, status, type(exc).__name__, flush=True)
                 if tmp.stat().st_size > offset:
                     break
-                if attempt == 9:
+                if attempt == 11:
                     raise RuntimeError(f"transfer failed at {offset}") from None
                 time.sleep(min(2 ** attempt, 20))
+        if tmp.stat().st_size // (256 << 20) > offset // (256 << 20):
+            print("bytes", tmp.stat().st_size, flush=True)
     verify(tmp, size, expected)
     os.replace(tmp, path)
 
