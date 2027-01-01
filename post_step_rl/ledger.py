@@ -114,6 +114,35 @@ def audit(rows, final, previous=None):
     return totals
 
 
+def repeat_credit(rows, final, previous=None):
+    """Audit sampled ALFWorld actions, not trajectory wins or gradient signs."""
+    require(not final["protocol"].get("webshop"), "ALFWorld only")
+    by_kind = {kind: dict(samples=0, positive=0, negative=0, tied=0, advantage=0.)
+               for kind in ("initial", "repeated", "different", "invalid")}
+
+    def observe():
+        for row in rows:
+            yield row
+            if row["event"] != "group":
+                continue
+            prefix, rewards = row["prefix"], row["rewards"]
+            offsets = [x - rewards[0] for x in rewards]
+            avg = math.fsum(offsets) / len(offsets)
+            std = math.sqrt(math.fsum((x-avg)**2 for x in offsets) / len(offsets))
+            for action, value in zip(row["actions"], offsets):
+                kind = ("invalid" if action == "invalid action" else
+                        "initial" if not prefix else
+                        "repeated" if action == prefix[-1] else "different")
+                stats = by_kind[kind]
+                stats["samples"] += 1
+                stats["positive" if value > avg else "negative" if value < avg else "tied"] += 1
+                stats["advantage"] += (value-avg) / (std+1e-8)
+
+    totals = audit(observe(), final, previous)
+    require(sum(r["samples"] for r in by_kind.values()) == totals["interactions"], "samples")
+    return dict(totals=totals, by_kind=by_kind)
+
+
 def coverage(rows, final, previous=None):
     """Audit a checkpoint prefix, counting episodes separately from DFS leaves."""
     report = dict(episodes=0, updated=0, sampled=0, with_outcomes=0, solved=0,

@@ -32,6 +32,16 @@ class LedgerTest(unittest.TestCase):
             rows = [group, dict(common, event="outcome", won=1),
                     dict(common, event="boundary", stats=stats, version=1, pending=0, frontier=0)]
             self.assertEqual(audit(rows, final)["generation"], 3)
+            from .ledger import repeat_credit
+            repeated = [dict(group, prefix=["b"]), rows[1],
+                        dict(rows[2], stats=dict(stats, replays=2))]
+            credit = repeat_credit(repeated, final)["by_kind"]
+            self.assertEqual(credit["repeated"]["positive"], 1)
+            self.assertAlmostEqual(credit["repeated"]["advantage"], 1.)
+            self.assertEqual(credit["different"]["negative"], 1)
+            repeated[0]["actions"] = ["invalid action", "b"]
+            self.assertEqual(repeat_credit(repeated, final)["by_kind"]["invalid"]["negative"], 1)
+            self.assertEqual(repeat_credit(rows, final)["by_kind"]["initial"]["samples"], 2)
             r = coverage(rows + [group], final)
             self.assertEqual((r["solved"], r["updated"], r["tracked"]), (1, 1, 0))
             with self.assertRaises(ValueError):
