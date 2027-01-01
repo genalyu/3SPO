@@ -224,3 +224,70 @@ if __name__ == "__main__":
     with args.events.open() as stream:
         print(json.dumps(audit(map(json.loads, stream), json.loads(args.manifest.read_text()),
                                json.loads(args.previous.read_text()) if args.previous else None)))
+
+
+def closed_credit(rows, final):
+    """Rebuild ALFWorld scores in event order, without loading model weights."""
+    from .variants import from_args
+    from types import SimpleNamespace
+    p = final["protocol"]
+    require(not p.get("webshop") and not p.get("uniform"), "adaptive ALFWorld only")
+    table = from_args(SimpleNamespace(**p))
+    states = {}
+    result = dict(groups=0, closed=0, closed_positive=0, mixed=0,
+                  preferred=0, preferred_without_shape=0, repeated_closed_positive=0)
+
+    def path(actions):
+        return tuple(states[actions[:i]] for i in range(len(actions)+1))
+
+    def observe():
+        for row in rows:
+            yield row
+            if row["event"] == "boundary":
+                states.clear()
+            elif row["event"] == "outcome":
+                table.record(path(tuple(row["actions"])), row["won"])
+            elif row["event"] == "group":
+                prefix = tuple(row["prefix"])
+                def key(obs):
+                    return (row["task"], obs) if p.get("task_statistics") else obs
+                if not prefix:
+                    _, sep, tail = row["prompt"].partition("your current observation is:\n")
+                    root, end, _ = tail.partition("\nYour admissible actions of the current")
+                    require(sep and end and root, "root observation")
+                    states[()] = key(root)
+                history = path(prefix)
+                children = [(key(q), ok) for q, ok in zip(row["observations"], row["won"])]
+                scores = table.rewards(history, children)
+                require(scores == row["rewards"], "reward reconstruction")
+                require(table.size(history) == len(scores), "group reconstruction")
+                result["groups"] += 1
+                closed, opened = [], []
+                for i, ((q, ok), action) in enumerate(zip(children, row["actions"])):
+                    require(states.setdefault(prefix+(action,), q) == q, "transition mismatch")
+                    if row["terminal"][i] or ok:
+                        continue
+                    if table.score(q, len(history)+1) == 0:
+                        closed.append(i)
+                        result["closed"] += 1
+                        if math.fsum(scores[i] - v for v in scores) > 0:
+                            result["closed_positive"] += 1
+                            if prefix and prefix[-1] == action and action != "invalid action":
+                                result["repeated_closed_positive"] += 1
+                    else:
+                        opened.append(i)
+                if closed and opened:
+                    result["mixed"] += 1
+                    def prefers(values):
+                        return max(values[i] for i in closed) > max(values[i] for i in opened)
+                    result["preferred"] += int(prefers(scores))
+                    omit = table.omit
+                    table.omit = "shape"
+                    alt = table.rewards(history, children)
+                    table.omit = omit
+                    if omit == "novelty":
+                        alt = [0.] * len(scores)
+                    result["preferred_without_shape"] += int(prefers(alt))
+    totals = audit(observe(), final)
+    require(result["groups"] == totals["groups"], "group count")
+    return result

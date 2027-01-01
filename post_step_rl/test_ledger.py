@@ -73,3 +73,39 @@ class LedgerTest(unittest.TestCase):
                     audit(bad, final)
             with self.assertRaises(ValueError):
                 audit(rows, dict(final, version=2))
+
+    def test_closed_credit(self):
+        from .ledger import closed_credit
+        p = dict(mode="immediate", leaf_cap=1, alpha=1., failures=1, threshold=.1,
+                 group_size=2, decay=.1, fixed=None, terminal=.5, scale=.5, omit=None)
+        final = dict(index=2, tokens=12, version=1, protocol=p)
+        rows = []
+        for i in range(2):
+            common = dict(task=str(i), episode=i, tokens=6*(i+1))
+            rows.append(dict(common, event="group", group=0, behavior=0, after=i,
+                prompt="your current observation is:\nroot%d\nYour admissible actions of the current"%i,
+                prefix=[], lengths=[1,1], prompt_length=2, rewards=[.5,.5] if not i else [.5,0.],
+                actions=["a","b"], observations=["x","root1" if i else "y"],
+                terminal=[not i,True], won=[0,0], response_ids=[2,3],
+                behavior_lp=[-1]*2, reference_lp=[-1]*2))
+            rows.append(dict(common, event="outcome", actions=["b" if i else "a"], won=0))
+            stats = dict(groups=1, interactions=2, replays=0, outcomes=1, wins=0,
+                         updates=i, discarded=1-i, pruned=i, skipped=1-i, complete=bool(i), budget_end=not i)
+            rows.append(dict(common,event="boundary",stats=stats,version=i,pending=0,frontier=0))
+        self.assertEqual(closed_credit(rows,final)["closed_positive"],1)
+        p["fixed"] = [.25,.25]
+        rows[0]["rewards"] = [.25,.25]
+        rows[3].update(terminal=[False,False], observations=["x","y"], rewards=[.5,.25])
+        rows.insert(4,dict(rows[3], prefix=["b"], group=1, behavior=1, tokens=18,
+                           actions=["c","d"], observations=["z","w"],
+                           terminal=[True,True], rewards=[.25,.25]))
+        rows[5].update(tokens=18,actions=["b","c"])
+        rows[6].update(tokens=18)
+        rows[6]["stats"].update(groups=2, interactions=4, replays=2, skipped=1,
+                                discarded=1, complete=False, budget_end=True)
+        final["tokens"] = 18
+        report = closed_credit(rows,final)
+        self.assertEqual((report["mixed"],report["preferred"],report["preferred_without_shape"]),(1,1,0))
+        rows[3]["rewards"][0] = .4
+        with self.assertRaisesRegex(ValueError,"reward reconstruction"):
+            closed_credit(rows,final)
