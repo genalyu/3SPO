@@ -117,6 +117,9 @@ def audit(rows, final, previous=None):
             if "episode_gates" in row:
                 check_gates(row["episode_gates"], stats)
             if protocol["mode"] == "batch":
+                if protocol.get("require_win") and not counts["wins"]:
+                    counts["skipped"] += counts["updates"]
+                    counts["updates"] = 0
                 counts["updates"] = int(counts["updates"] > 0)
             require(not row["pending"] and not row["frontier"], "interrupted")
             for k in ("pruned", "discarded"):

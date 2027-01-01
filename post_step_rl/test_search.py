@@ -160,6 +160,23 @@ class TestSearch(unittest.TestCase):
         self.assertEqual(p.versions, [0, 0])
         self.assertEqual(p.version, 2)
 
+    def test_batch_win_gate(self):
+        class Loss(Game):
+            def step(self, action):
+                obs, _, done, info = super().step(action)
+                return obs, 0, done, info
+        for game, expected in [(Loss(), 0), (Game(), 1)]:
+            p = Policy()
+            stats, stack, pending = search(game, "x", Table(g=2), p, lambda e: None,
+                max_groups=3, mode="batch", adaptive=False, require_win=True)
+            self.assertFalse(stack or pending)
+            self.assertEqual(stats["outcomes"], 4)
+            self.assertEqual(stats["updates"], expected)
+            self.assertEqual(p.version, expected)
+            self.assertEqual(stats["skipped"], 0 if expected else 3)
+        with self.assertRaises(ValueError):
+            search(Game(), "x", Table(g=2), Policy(), print, max_groups=3, require_win=True)
+
     def test_single_step_episode(self):
         p = Policy()
         stats, stack, pending = search(Game(), "x", Table(g=2), p, lambda e: None,

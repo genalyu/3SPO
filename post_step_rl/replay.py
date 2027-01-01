@@ -113,6 +113,7 @@ def replay_episode(game, task, table, rows, decode, protocol, version=0, *, prob
         mode=protocol["mode"], backtrack=not protocol["no_backtrack"],
         adaptive=not protocol["uniform"], max_outcomes=protocol["leaf_cap"],
         replay_probe=counter if probe_shop else None,
+        require_win=protocol.get("require_win", False),
         cap_repeat=protocol.get("cap_repeat", False),
         floor_invalid=protocol.get("floor_invalid", False),
         unique_branches=protocol.get("unique_branches", False),

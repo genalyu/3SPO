@@ -36,7 +36,7 @@ class Branch:
 
 def search(game, task, table, policy, log, *, max_groups, mode="immediate",
            backtrack=True, adaptive=True, max_outcomes=None, react=False, task_key=None, unique_branches=False,
-           floor_invalid=False, cap_repeat=False, replay_probe=None):
+           floor_invalid=False, cap_repeat=False, replay_probe=None, require_win=False):
     """Run a search up to a hard resource cutoff, counting only completed leaves.
 
     policy.sample returns an immutable group with texts and a version.
@@ -49,6 +49,8 @@ def search(game, task, table, policy, log, *, max_groups, mode="immediate",
         raise ValueError("Invalid schedule")
     if max_outcomes is not None and max_outcomes <= 0:
         raise ValueError("Nonpositive outcome budget")
+    if require_win and mode != "batch":
+        raise ValueError("require_win needs batch mode")
     if task_key is not None:
         table = TaskTable(table, task_key)
     stack = [Branch((game.reset(task),))]
@@ -193,6 +195,10 @@ def search(game, task, table, policy, log, *, max_groups, mode="immediate",
                  terminal=[c.done for c in children], won=[c.won for c in children], **details))
         stats["groups"] += 1
     if not stack:
+        if require_win and not stats["wins"]:
+            # Withhold the whole update, preserving visits, search scores and the rollout.
+            stats["skipped"] += len(pending)
+            pending.clear()
         if mode == "batch" and pending:
             before = policy.version
             policy.learn_batch(pending)
