@@ -128,3 +128,20 @@ class PairedTest(unittest.TestCase):
                          other, tasks, reports)):
             with self.assertRaises(ValueError):
                 search_pair(control, invalid, "learning_rate")
+
+    def test_completion_alignment(self):
+        from .paired import outcome_alignment
+        g = dict(event="group", prefix=[], actions=["a","b","c","c","d"], rewards=[0,1,3,3,2])
+        def end(a, won):
+            return dict(event="outcome", actions=[a, "finish"], won=won)
+        boundary = dict(event="boundary")
+        rows = [g, end("a", 1), end("b", 0), end("d", 1), end("d", 0),
+                g, boundary, g, boundary]
+        x = outcome_alignment(rows)
+        self.assertEqual((x["unknown"], x["failed_only"], x["won_only"], x["mixed"]), (9,1,1,1))
+        self.assertEqual(x["reversed"], 1)
+        self.assertEqual(x["success_below_max"], 1)
+        rows[0] = dict(g, learning_rewards=[1,1,0,0,0])
+        self.assertEqual(outcome_alignment(rows)["tied"], 1)
+        with self.assertRaises(ValueError):
+            outcome_alignment(rows[:-1])

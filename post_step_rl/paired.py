@@ -81,6 +81,69 @@ def contrast(a, b):
                 right_summary=summarize(b), paired=summarize(differences))
 
 
+def outcome_alignment(rows):
+    """Compare distinct actions at fixed prefixes with observed later completions.
+
+    Only batch rollouts have a fixed policy throughout the episode. Actions with
+    both successful and unsuccessful suffixes are counted separately. Paths may
+    be revisited, so the unit is a prefix/action, not a particular sampled edge.
+    """
+    from collections import Counter
+    counts = Counter()
+    episode = []
+    for row in rows:
+        kind = row["event"]
+        if kind == "group":
+            values = row.get("learning_rewards", row["rewards"])
+            if not values or len(row["actions"]) != len(values):
+                raise ValueError("bad group")
+            episode.append((tuple(row["prefix"]), list(zip(row["actions"], values))))
+        elif kind == "outcome":
+            if row["won"] not in (0, 1):
+                raise ValueError("bad outcome")
+            episode.append((tuple(row["actions"]), int(row["won"])))
+        elif kind == "boundary":
+            evidence = {}
+            for prefix, data in reversed(episode):
+                if isinstance(data, int):
+                    for i in range(1, len(prefix)+1):
+                        path = prefix[:i]
+                        evidence[path] = evidence.get(path, 0) | (1 << data)
+                    continue
+                actions = {}
+                for action, value in data:
+                    if actions.setdefault(action, value) != value or not math.isfinite(value):
+                        raise ValueError("inconsistent reward for repeated action")
+                buckets = [[], [], [], []]
+                for action, value in actions.items():
+                    buckets[evidence.get(prefix+(action,), 0)].append(value)
+                unknown, lost, won, mixed = buckets
+                counts.update(groups=1, unknown=len(unknown), failed_only=len(lost),
+                              won_only=len(won), mixed=len(mixed))
+                if won and lost:
+                    diff = max(won) - max(lost)
+                    counts["aligned" if diff > 0 else "reversed" if diff < 0 else "tied"] += 1
+                if won:
+                    counts["success_groups"] += 1
+                    counts["success_below_max"] += max(won) < max(actions.values())
+            episode.clear()
+            counts["episodes"] += 1
+        else:
+            raise ValueError("unexpected event")
+    if episode or not counts["episodes"]:
+        raise ValueError("missing episode boundary")
+    return dict(counts)
+
+
+def trace_report(marker, label):
+    with (marker.parent.parent / "events.jsonl").open() as f:
+        counts = outcome_alignment(map(json.loads, f))
+    if counts["episodes"] != json.loads(marker.read_text())["index"]:
+        raise ValueError("incomplete trace")
+    Path(f"alignment{label}.json").write_text(json.dumps(counts))
+    print("alignment", label, counts, flush=True)
+
+
 def score_transitions(pairs):
     """Rows are control scores, columns are treatment scores. Keep partial credit separate."""
     def bucket(x):
