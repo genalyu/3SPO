@@ -35,7 +35,8 @@ class Branch:
 
 
 def search(game, task, table, policy, log, *, max_groups, mode="immediate",
-           backtrack=True, adaptive=True, max_outcomes=None, react=False, task_key=None, unique_branches=False):
+           backtrack=True, adaptive=True, max_outcomes=None, react=False, task_key=None, unique_branches=False,
+           floor_invalid=False):
     """Run a search up to a hard resource cutoff, counting only completed leaves.
 
     policy.sample returns an immutable group with texts and a version.
@@ -123,11 +124,18 @@ def search(game, task, table, policy, log, *, max_groups, mode="immediate",
             children.append(Branch(node.states + (obs,), node.actions + (action,), won, done))
             stats["interactions"] += 1
         rewards = tuple(table.rewards(node.states, [(b.states[-1], b.won) for b in children]))
-        if len(set(rewards)) < 2:
+        # Keep the original DFS scores. Only change the learning signal.
+        targets = rewards
+        if floor_invalid:
+            valid = details["valid"] if shopping else [b.actions[-1] != "invalid action" for b in children]
+            floor = min(rewards)
+            targets = tuple(r if ok else floor for r, ok in zip(rewards, valid))
+            details["learning_rewards"] = targets
+        if len(set(targets)) < 2:
             stats["skipped"] += 1
         elif mode == "immediate":
             try:
-                learn(samples, rewards)
+                learn(samples, targets)
             except Exception as exc:
                 log(dict(event="failed_update", error=type(exc).__name__,
                          behavior=samples.version, prompt=question, prefix=node.actions,
@@ -136,7 +144,7 @@ def search(game, task, table, policy, log, *, max_groups, mode="immediate",
                          terminal=[c.done for c in children], won=[c.won for c in children], **details))
                 raise
         else:
-            pending.append((samples, rewards))
+            pending.append((samples, targets))
         order = sorted(range(n), key=rewards.__getitem__, reverse=True)
         chosen = order if backtrack else order[:1]
         if unique_branches:

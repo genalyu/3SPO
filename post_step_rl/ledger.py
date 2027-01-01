@@ -80,7 +80,17 @@ def audit(rows, final, previous=None):
                 require(row["expanded"] == list(first.values()), "expanded branches")
             else:
                 require("expanded" not in row, "unexpected branch filter")
-            changed = len(set(row["rewards"])) > 1
+            targets = row["rewards"]
+            if protocol.get("floor_invalid"):
+                flags = (row["valid"] if protocol.get("webshop") else
+                         [a != "invalid action" for a in row["actions"]])
+                require(len(flags) == n and all(type(x) is bool for x in flags), "action validity")
+                floor = min(targets)
+                targets = [v if ok else floor for v, ok in zip(targets, flags)]
+                require(row.get("learning_rewards") == targets, "learning rewards")
+            else:
+                require("learning_rewards" not in row, "unexpected learning rewards")
+            changed = len(set(targets)) > 1
             counts["updates" if changed else "skipped"] += 1
             version += int(immediate and changed)
             require(row["after"] == version, "update timing")
@@ -137,7 +147,7 @@ def repeat_credit(rows, final, previous=None):
             yield row
             if row["event"] != "group":
                 continue
-            prefix, rewards = row["prefix"], row["rewards"]
+            prefix, rewards = row["prefix"], row.get("learning_rewards", row["rewards"])
             offsets = [x - rewards[0] for x in rewards]
             avg = math.fsum(offsets) / len(offsets)
             std = math.sqrt(math.fsum((x-avg)**2 for x in offsets) / len(offsets))
@@ -347,7 +357,7 @@ def branch_counts(rows):
         report["draws"] += n
         report["identical_siblings"] += n-distinct
         report["all_identical"] += int(n > 1 and distinct == 1)
-        report["tied_groups"] += int(len(set(row["rewards"])) == 1)
+        report["tied_groups"] += int(len(set(row.get("learning_rewards", row["rewards"]))) == 1)
     return reports
 
 

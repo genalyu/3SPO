@@ -38,6 +38,44 @@ class Policy:
 
 
 class TestSearch(unittest.TestCase):
+    def test_invalid_floor_keeps_search_order(self):
+        class Invalid(Policy):
+            def sample(self, q, n):
+                return SimpleNamespace(version=self.version, texts=("bad", "<action>go</action>"))
+        class Scores(Table):
+            def rewards(self, path, children):
+                return [1., .3]
+        for mode in ("immediate", "batch", "delayed"):
+            log = []
+            stats, _, _ = search(Game(), 0, Scores(g=2), Invalid(), log.append,
+                                 max_groups=1, mode=mode, floor_invalid=True)
+            group = next(row for row in log if row["event"] == "group")
+            self.assertEqual(group["order"], [0, 1])
+            self.assertEqual(group["rewards"], (1., .3))
+            self.assertEqual(group["learning_rewards"], (.3, .3))
+            self.assertEqual(stats["skipped"], 1)
+            self.assertEqual(stats["updates"], 0)
+
+    def test_invalid_floor_preserves_valid_credit(self):
+        class Mixed(Policy):
+            def sample(self, q, n):
+                return SimpleNamespace(version=self.version,
+                                       texts=("bad", "<action>wait</action>", "<action>go</action>"))
+
+            def learn(self, group, rewards):
+                self.used = rewards
+                super().learn(group, rewards)
+
+        class Scores(Table):
+            def rewards(self, path, children):
+                return [.9, -.2, .6]
+
+        for enabled in (False, True):
+            policy = Mixed()
+            search(Game(), 0, Scores(g=3), policy, lambda e: None,
+                   max_groups=1, floor_invalid=enabled)
+            self.assertEqual(policy.used, (-.2 if enabled else .9, -.2, .6))
+
     def test_cross_task_pruning(self):
         raw = Table(g=2)
         first, second = TaskTable(raw, "a"), TaskTable(raw, "b")
