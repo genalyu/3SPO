@@ -39,6 +39,8 @@ def get_args():
     p.add_argument("--mode", choices=["immediate", "delayed", "batch", "grpo", "hgpo"], required=True)
     p.add_argument("--leaf-cap", type=int)
     p.add_argument("--no-backtrack", action="store_true")
+    p.add_argument("--penalize-unexecutable", action="store_true",
+                   help="use ALFWorld action parsing instead of markup for trajectory penalties")
     p.add_argument("--cap-repeat", action="store_true",
                    help="Cap nonterminal immediate repetitions at alternative mean during learning")
     p.add_argument("--floor-invalid", action="store_true",
@@ -62,6 +64,8 @@ def get_args():
     args = p.parse_args()
     if any(i <= 0 or i > args.episodes for i in args.save_at):
         p.error("checkpoint index outside schedule")
+    if args.penalize_unexecutable and (args.webshop or args.mode not in ("grpo", "hgpo")):
+        p.error("executable penalty requires ALFWorld GRPO or HGPO")
     if args.branch_workers and (args.webshop or args.mode in ("grpo", "hgpo")):
         p.error("branch workers require ALFWorld search")
     if args.webshop and args.react:
@@ -154,6 +158,7 @@ def main():
                 ("root", "base", "output", "resume", "episodes", "save_every", "save_at")}
     if not args.branch_workers:
         protocol.pop("branch_workers", None)
+    protocol.pop("penalize_unexecutable", None)
     if not args.cap_repeat:
         protocol.pop("cap_repeat", None)
     if not args.floor_invalid:
@@ -165,7 +170,7 @@ def main():
     if not args.task_statistics:
         protocol.pop("task_statistics", None)
     if args.mode in ("grpo", "hgpo"):
-        protocol.update(win_reward=10., invalid_penalty=.1, validity="format")
+        protocol.update(win_reward=10., invalid_penalty=.1, validity="executable" if args.penalize_unexecutable else "format")
     if args.mode == "hgpo":
         protocol["hgpo_mode"] = "mean_norm" if args.webshop else "mean_std_norm"
     protocol["model_config"] = (args.base / "config.json").read_text()
@@ -240,7 +245,8 @@ def main():
                     events.flush()
                 if args.mode in ("grpo", "hgpo"):
                     from .grpo import train_group
-                    wins = train_group(game, tasks[key], policy, record, method=args.mode)
+                    wins = train_group(game, tasks[key], policy, record, method=args.mode,
+                                       penalize_unexecutable=args.penalize_unexecutable)
                     print("trajectory", index+1, policy.version, wins, flush=True)
                     if index+1 in args.save_at or (index+1) % args.save_every == 0 or index+1 == args.episodes:
                         save(policy, table, args.output / f"step-{index+1}", index+1, protocol)

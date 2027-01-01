@@ -24,7 +24,14 @@ class TestTrajectory(unittest.TestCase):
     def test_hgpo(self):
         self.test_group("hgpo")
 
-    def test_group(self, method="grpo"):
+    def test_executable(self):
+        from .grpo import project
+        text = "<think>x</think><action>go</action><action>wait</action>"
+        self.assertEqual(project(None, text, ["go", "wait"]), ("invalid action", True))
+        for method in ("grpo", "hgpo"):
+            self.test_group(method, True)
+
+    def test_group(self, method="grpo", executable=False):
         from .test_search import Game
         from .test_policy import Tiny
         from .policy import Group, Policy, logprobs
@@ -36,14 +43,17 @@ class TestTrajectory(unittest.TestCase):
             ids = torch.tensor([[0, int(win)]])
             lp = logprobs(actor, ids, 1).detach()
             text = "<action>go</action>" if win else "<action>wait</action>"
+            if executable and not win:
+                text = "<think>x</think><action>go</action><action>wait</action>"
             return Group(p.version, (text,), ids, torch.ones_like(lp, dtype=torch.bool), lp, lp)
         p.sample = sample
         events = []
-        self.assertEqual(train_group(Game(), "task", p, events.append, n=2, method=method), 1)
+        self.assertEqual(train_group(Game(), "task", p, events.append, n=2, method=method,
+                                     penalize_unexecutable=executable), 1)
         self.assertEqual([x["behavior"] for x in events[:-1]], [0]*4)
         self.assertEqual(events[-1]["generation"], 4)
         self.assertEqual(p.version, 1)
-        self.assertAlmostEqual(events[-1]["scores"][1], 9.9, places=5)
+        self.assertAlmostEqual(events[-1]["scores"][1], 10. if executable else 9.9, places=5)
         self.assertAlmostEqual(events[-1]["scores"][-1], -.1, places=5)
         self.assertGreater(actor.logits[1].item(), actor.logits[0].item())
         from .trajectory_audit import audit
@@ -52,7 +62,7 @@ class TestTrajectory(unittest.TestCase):
             if row["event"] == "step":
                 tokens += row["prompt_length"] + len(row["response_ids"])
             row.update(episode=0, task="x", tokens=tokens)
-        manifest = dict(protocol=dict(win_reward=10., invalid_penalty=.1, validity="format", mode=method), index=1, version=1, tokens=tokens)
+        manifest = dict(protocol=dict(win_reward=10., invalid_penalty=.1, validity="executable" if executable else "format", mode=method), index=1, version=1, tokens=tokens)
         self.assertEqual(audit(events, manifest, n=2)["wins"], 1)
         from .trajectory_audit import audit_runs
         from pathlib import Path

@@ -67,7 +67,7 @@ def collect(games, task, policy):
     return paths
 
 
-def train_group(game, task, policy, log, n=8, penalty=.1, method="grpo"):
+def train_group(game, task, policy, log, n=8, penalty=.1, method="grpo", *, penalize_unexecutable=False):
     if method not in ("grpo", "hgpo"):
         raise ValueError("unknown trajectory method")
     anchors = []
@@ -97,7 +97,7 @@ def train_group(game, task, policy, log, n=8, penalty=.1, method="grpo"):
                 _, q, sample, action, next_obs, won, done, valid, info = paths[trajectory][len(history)]
             if sample.version != start or len(sample.texts) != 1:
                 raise RuntimeError("inconsistent behavior policy")
-            flags.append(not valid)
+            flags.append(action == "invalid action" if penalize_unexecutable else not valid)
             history.append((obs, action))
             obs = next_obs
             samples.append(sample)
