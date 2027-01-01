@@ -6,7 +6,7 @@ from .core import Table
 
 class Variant(Table):
     def __init__(self, *, alpha=1., failures=10, threshold=.1, group_size=8,
-                 decay=.1, fixed=None, terminal=.5, scale=.5, omit=None):
+                 decay=.1, fixed=None, terminal=.5, scale=.5, omit=None, guard_closed=False):
         super().__init__(alpha, failures, threshold, group_size, decay)
         if not all(map(math.isfinite, (alpha, threshold, decay, terminal, scale))) or not (
                 alpha > 0 and failures > 0 and 0 <= threshold <= 1 and group_size > 0
@@ -17,6 +17,7 @@ class Variant(Table):
             raise ValueError("expected two weights summing to 0.5")
         if omit not in (None, "novelty", "shape"):
             raise ValueError("unknown reward ablation")
+        self.guard_closed = guard_closed
         self.fixed, self.terminal, self.scale, self.omit = fixed, terminal, scale, omit
 
     def rewards(self, path, children):
@@ -29,8 +30,15 @@ class Variant(Table):
         if self.omit == "shape":
             shape = 0.
         seen = set(path)
+        def delta(q, ok):
+            successor = self.score(q, d+1)
+            # A failure-based pruning decision is not evidence of progress.
+            if self.guard_closed and not ok and successor == 0:
+                return 0.
+            return current - successor
+
         return [(self.scale / .5) * (novelty * (q not in seen)
-                + shape * (current - self.score(q, d+1)) + self.terminal * int(ok))
+                + shape * delta(q, ok) + self.terminal * int(ok))
                 for q, ok in children]
 
 
@@ -43,10 +51,12 @@ def options(parser):
     parser.add_argument("--fixed", type=float, nargs=2)
     parser.add_argument("--terminal", type=float, default=.5)
     parser.add_argument("--scale", type=float, default=.5)
+    parser.add_argument("--guard-closed", action="store_true",
+                        help="Zero the shaping term for unsuccessful closed successors")
     parser.add_argument("--omit", choices=["novelty", "shape"])
 
 
 def from_args(args):
-    return Variant(**{k: getattr(args, k) for k in (
+    return Variant(guard_closed=getattr(args, "guard_closed", False), **{k: getattr(args, k) for k in (
         "alpha", "failures", "threshold", "group_size", "decay", "fixed", "terminal",
         "scale", "omit")})

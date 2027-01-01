@@ -247,7 +247,7 @@ def closed_credit(rows, final):
     table = from_args(SimpleNamespace(**p))
     states = {}
     result = dict(groups=0, closed=0, closed_positive=0, mixed=0,
-                  preferred=0, preferred_without_shape=0, repeated_closed_positive=0)
+                  preferred=0, preferred_without_shape=0, repeated_closed_positive=0, preferred_guarded=0)
 
     def path(actions):
         return tuple(states[actions[:i]] for i in range(len(actions)+1))
@@ -293,6 +293,10 @@ def closed_credit(rows, final):
                     def prefers(values):
                         return max(values[i] for i in closed) > max(values[i] for i in opened)
                     result["preferred"] += int(prefers(scores))
+                    original_guard = table.guard_closed
+                    table.guard_closed = True
+                    result["preferred_guarded"] += int(prefers(table.rewards(history, children)))
+                    table.guard_closed = original_guard
                     omit = table.omit
                     table.omit = "shape"
                     alt = table.rewards(history, children)

@@ -68,7 +68,7 @@ def get_args():
         p.error("--no-native-thinking requires --react")
     if min(args.episodes, args.save_every, args.max_groups, args.learning_rate) <= 0:
         p.error("Positive training budgets and learning rate required")
-    if args.mode in ("grpo", "hgpo") and (args.leaf_cap or args.no_backtrack or args.uniform or args.unique_branches):
+    if args.mode in ("grpo", "hgpo") and (args.leaf_cap or args.no_backtrack or args.uniform or args.unique_branches or args.guard_closed):
         p.error("search switches are inapplicable to trajectory training")
     if args.parallel_trajectories and args.mode not in ("grpo", "hgpo"):
         p.error("parallel trajectories require GRPO or HGPO")
@@ -150,6 +150,8 @@ def main():
                 ("root", "base", "output", "resume", "episodes", "save_every", "save_at")}
     if not args.branch_workers:
         protocol.pop("branch_workers", None)
+    if not args.guard_closed:
+        protocol.pop("guard_closed", None)
     if not args.unique_branches:
         protocol.pop("unique_branches", None)
     if not args.task_statistics:

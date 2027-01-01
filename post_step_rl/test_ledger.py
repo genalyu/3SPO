@@ -113,6 +113,7 @@ class LedgerTest(unittest.TestCase):
         final["tokens"] = 18
         report = closed_credit(rows,final)
         self.assertEqual((report["mixed"],report["preferred"],report["preferred_without_shape"]),(1,1,0))
+        self.assertEqual(report["preferred_guarded"],0)
         rows[3]["rewards"][0] = .4
         with self.assertRaisesRegex(ValueError,"reward reconstruction"):
             closed_credit(rows,final)
@@ -131,3 +132,17 @@ class LedgerTest(unittest.TestCase):
         self.assertEqual(b["repeated_prefixes"],0)
         with self.assertRaises(ValueError):
             branch_counts([h])
+
+    def test_closed_guard_preserves_gate_and_other_scores(self):
+        from .variants import Variant
+        a, b = Variant(fixed=[.2,.3]), Variant(fixed=[.2,.3], guard_closed=True)
+        for table in (a,b):
+            for _ in range(10):
+                table.record(["dead"], False)
+            table.record(["solved"], True)
+            self.assertEqual(table.size(["dead"]),0)
+        children=[("dead",0),("dead",1),("new",0),("solved",0),("root",0)]
+        original, guarded = [v.rewards(["root"],children) for v in (a,b)]
+        self.assertEqual(original[1:],guarded[1:])
+        self.assertEqual(original[0],.5)
+        self.assertEqual(guarded[0],.2)
