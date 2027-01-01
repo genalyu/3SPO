@@ -81,6 +81,20 @@ def contrast(a, b):
                 right_summary=summarize(b), paired=summarize(differences))
 
 
+def score_transitions(pairs):
+    """Rows are control scores, columns are treatment scores. Keep partial credit separate."""
+    def bucket(x):
+        return "zero" if x == 0 else "full" if x == 1 else "partial"
+
+    cells = {}
+    for treatment, control in pairs:
+        key = bucket(control) + "_to_" + bucket(treatment)
+        cell = cells.setdefault(key, dict(n=0, delta=0.))
+        cell["n"] += 1
+        cell["delta"] += treatment - control
+    return cells
+
+
 def shopping(left, right, seeds):
     """Compute differences across paired seeds, never treating tasks as seeds."""
     if len(set(seeds)) != len(seeds) or len(seeds) not in (1, 3, 5):
@@ -126,12 +140,42 @@ def shopping(left, right, seeds):
     if len(seeds) == 1:
         a, b = left[0]["task_scores"], right[0]["task_scores"]
         extra = dict(scope="single_seed", tasks={
-            name: task_pairs((a[i], b[i]) for i in ids)
+            name: dict(task_pairs((a[i], b[i]) for i in ids),
+                       transitions=score_transitions((a[i], b[i]) for i in ids))
             for name, ids in (("full", range(500)), ("shared", shared), ("unshared", other))
             if ids})
     return dict(seeds=seeds, inventory=protocol[0], world=protocol[1], **extra,
                 metrics={k: contrast(*[[arm[s][k] for s in seeds] for arm in arms])
                          for k in arms[0][seeds[0]]})
+
+
+def shop_checkpoints(baseline_dir, trained_dir):
+    """Replay the two original sharded policies, then compare audited score vectors."""
+    import subprocess
+    import sys
+
+    for size, start, source, steps in ((9, 2, trained_dir, (2, 16)), (4, 0, Path("."), (2,))):
+        shards = []
+        for rank in (start, start + 1):
+            path, = baseline_dir.rglob(f"run{rank}/episodes.jsonl")
+            shards.append(path.parent)
+        out = Path(f"base{size}.json")
+        subprocess.run([sys.executable, "-m", "post_step_rl.shop_replay", *shards,
+                        "--seed", "42", "--output", out], check=True)
+        base = json.loads(out.read_text())
+        for step in steps:
+            paths = list(source.rglob(f"checked{step}.json")) if size == 9 else [Path("checked.json")]
+            if not paths:
+                print("missing", size, step, flush=True)
+                continue
+            path, = paths
+            report = shopping([json.loads(path.read_text())], [base], [42])
+            Path(f"pair{size}-{step}.json").write_text(json.dumps(report, allow_nan=False))
+            full = report["tasks"]["full"]
+            print("scores", size, step, base["wins"], base["score"],
+                  full["left_only"], full["right_only"], full["both"], flush=True)
+            for k, cell in full["transitions"].items():
+                print("cell", size, step, k, cell["n"], round(cell["delta"], 5), flush=True)
 
 
 def search_pair(control, variant, change):

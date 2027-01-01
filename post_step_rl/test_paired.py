@@ -66,6 +66,13 @@ class PairedTest(unittest.TestCase):
         right = [make(s, .25) for s in reversed(self.seeds)]
         one = shopping([left[0]], [right[-1]], [1])
         self.assertEqual(one["tasks"]["full"]["higher"], 1)
+        cells = one["tasks"]["full"]["transitions"]
+        self.assertEqual(cells["partial_to_partial"], dict(n=1, delta=.25))
+        self.assertEqual(cells["full_to_full"]["n"], 499)
+        from .paired import score_transitions
+        cross = score_transitions([(.5, 0.), (.75, 1.), (.25, 0.)])
+        self.assertEqual(cross["zero_to_partial"], dict(n=2, delta=.75))
+        self.assertEqual(cross["full_to_partial"], dict(n=1, delta=-.25))
         self.assertEqual(one["tasks"]["full"]["both"], 499)
         self.assertNotIn("paired", one["metrics"]["full_score"])
         self.assertAlmostEqual(one["metrics"]["full_score"]["differences"][0], .05)
