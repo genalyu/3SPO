@@ -92,6 +92,41 @@ def audit(rows, final, previous=None, n=8):
     return totals
 
 
+def audit_runs(checkpoints, expected_tasks, n=8):
+    """Verify the full trajectory history at each linked checkpoint."""
+    from collections import Counter
+    totals = Counter()
+    previous = None
+    tasks = []
+    solved = 0
+    for marker in checkpoints:
+        run = marker.parent.parent
+        final = json.loads(marker.read_text())
+        require(marker.parent.name == f"step-{final['index']}", "checkpoint path")
+        require(json.loads((run/"protocol.json").read_text()) == final["protocol"], "run protocol")
+        parent = run/"previous.json"
+        require(parent.exists() == (previous is not None), "parent presence")
+        if previous is not None:
+            require(json.loads(parent.read_text()) == previous, "parent manifest")
+
+        def stream():
+            nonlocal solved
+            with (run/"events.jsonl").open() as src:
+                for line in src:
+                    row = json.loads(line)
+                    yield row
+                    if row["event"] == "update":
+                        tasks.append(row["task"])
+                        solved += int(any(row["outcomes"]))
+                        if row["episode"]+1 == final["index"]:
+                            return
+
+        totals.update(audit(stream(),final,previous,n))
+        previous = final
+    require(tasks and tasks == list(expected_tasks), "different training task sequence")
+    return dict(totals, solved=solved, episodes=len(tasks))
+
+
 if __name__ == "__main__":
     p = argparse.ArgumentParser()
     p.add_argument("events", type=Path)

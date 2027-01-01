@@ -54,6 +54,33 @@ class TestTrajectory(unittest.TestCase):
             row.update(episode=0, task="x", tokens=tokens)
         manifest = dict(protocol=dict(win_reward=10., invalid_penalty=.1, validity="format", mode=method), index=1, version=1, tokens=tokens)
         self.assertEqual(audit(events, manifest, n=2)["wins"], 1)
+        from .trajectory_audit import audit_runs
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+        import json
+        with TemporaryDirectory() as tmp:
+            markers = []
+            for i, task in enumerate(["x", "y"]):
+                run = Path(tmp)/str(i)
+                marker = run/f"step-{i+1}"/"complete.json"
+                marker.parent.mkdir(parents=True)
+                if i:
+                    (run/"previous.json").write_text(markers[0].read_text())
+                marker.write_text(json.dumps(dict(manifest,index=i+1,version=i+1,tokens=tokens*(i+1))))
+                (run/"protocol.json").write_text(json.dumps(manifest["protocol"]))
+                with (run/"events.jsonl").open("w") as out:
+                    for row in events:
+                        r = dict(row,episode=i,task=task,tokens=row["tokens"]+i*tokens)
+                        r["behavior" if r["event"]=="step" else "version"] += i
+                        print(json.dumps(r),file=out)
+                    print("unused tail",file=out)
+                markers.append(marker)
+            self.assertEqual(audit_runs(markers, ["x","y"], 2)["solved"],2)
+            with self.assertRaisesRegex(ValueError, "task sequence"):
+                audit_runs(markers, ["y","x"], 2)
+            (run/"previous.json").write_text("{}")
+            with self.assertRaisesRegex(ValueError, "parent manifest"):
+                audit_runs(markers, ["x","y"], 2)
         for key, val in (("scores", [0.]*4), ("advantages", [0.]*4), ("version", 2)):
             with self.assertRaises(ValueError):
                 audit(events[:-1]+[{**events[-1],key:val}], manifest, n=2)
