@@ -36,7 +36,7 @@ class Branch:
 
 def search(game, task, table, policy, log, *, max_groups, mode="immediate",
            backtrack=True, adaptive=True, max_outcomes=None, react=False, task_key=None, unique_branches=False,
-           floor_invalid=False):
+           floor_invalid=False, cap_repeat=False):
     """Run a search up to a hard resource cutoff, counting only completed leaves.
 
     policy.sample returns an immutable group with texts and a version.
@@ -130,6 +130,16 @@ def search(game, task, table, policy, log, *, max_groups, mode="immediate",
             valid = details["valid"] if shopping else [b.actions[-1] != "invalid action" for b in children]
             floor = min(rewards)
             targets = tuple(r if ok else floor for r, ok in zip(rewards, valid))
+            details["learning_rewards"] = targets
+        if cap_repeat:
+            # Cap a repeated nonterminal action at the mean of alternative draws.
+            # No cap for a terminal purchase or a group without alternatives.
+            if node.actions:
+                repeated = [b.actions[-1] == node.actions[-1] and not b.done for b in children]
+                others = [v for v, same in zip(targets, repeated) if not same]
+                if others and any(repeated):
+                    cap = sum(others) / len(others) if min(others) != max(others) else others[0]
+                    targets = tuple(min(v, cap) if same else v for v, same in zip(targets, repeated))
             details["learning_rewards"] = targets
         if len(set(targets)) < 2:
             stats["skipped"] += 1

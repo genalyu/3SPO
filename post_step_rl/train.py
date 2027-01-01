@@ -39,6 +39,8 @@ def get_args():
     p.add_argument("--mode", choices=["immediate", "delayed", "batch", "grpo", "hgpo"], required=True)
     p.add_argument("--leaf-cap", type=int)
     p.add_argument("--no-backtrack", action="store_true")
+    p.add_argument("--cap-repeat", action="store_true",
+                   help="Cap nonterminal immediate repetitions at alternative mean during learning")
     p.add_argument("--floor-invalid", action="store_true",
                    help="Give invalid draws the group minimum for policy updates only")
     p.add_argument("--unique-branches", action="store_true",
@@ -70,7 +72,7 @@ def get_args():
         p.error("--no-native-thinking requires --react")
     if min(args.episodes, args.save_every, args.max_groups, args.learning_rate) <= 0:
         p.error("Positive training budgets and learning rate required")
-    if args.mode in ("grpo", "hgpo") and (args.leaf_cap or args.no_backtrack or args.uniform or args.unique_branches or args.guard_closed or args.floor_invalid):
+    if args.mode in ("grpo", "hgpo") and (args.leaf_cap or args.no_backtrack or args.uniform or args.unique_branches or args.guard_closed or args.floor_invalid or args.cap_repeat):
         p.error("search switches are inapplicable to trajectory training")
     if args.parallel_trajectories and args.mode not in ("grpo", "hgpo"):
         p.error("parallel trajectories require GRPO or HGPO")
@@ -152,6 +154,8 @@ def main():
                 ("root", "base", "output", "resume", "episodes", "save_every", "save_at")}
     if not args.branch_workers:
         protocol.pop("branch_workers", None)
+    if not args.cap_repeat:
+        protocol.pop("cap_repeat", None)
     if not args.floor_invalid:
         protocol.pop("floor_invalid", None)
     if not args.guard_closed:
@@ -249,7 +253,7 @@ def main():
                     max_outcomes=args.leaf_cap, mode=args.mode, backtrack=not args.no_backtrack,
                     adaptive=not args.uniform, react=args.react,
                     task_key=key if args.task_statistics else None, unique_branches=args.unique_branches,
-                    floor_invalid=args.floor_invalid)
+                    floor_invalid=args.floor_invalid, cap_repeat=args.cap_repeat)
                 if observed.summary["observed_closed"] != stats["pruned"]:
                     raise ValueError("gate accounting mismatch")
                 record(dict(event="boundary", stats=stats, pending=len(pending),

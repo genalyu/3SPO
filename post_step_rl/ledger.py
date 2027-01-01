@@ -87,6 +87,14 @@ def audit(rows, final, previous=None):
                 require(len(flags) == n and all(type(x) is bool for x in flags), "action validity")
                 floor = min(targets)
                 targets = [v if ok else floor for v, ok in zip(targets, flags)]
+            if protocol.get("cap_repeat") and row["prefix"]:
+                repeated = {i for i in range(n) if row["actions"][i] == row["prefix"][-1]
+                            and not row["terminal"][i]}
+                other = [v for i, v in enumerate(targets) if i not in repeated]
+                if other:
+                    cap = other[0] if len(set(other)) == 1 else sum(other) / len(other)
+                    targets = [min(v, cap) if i in repeated else v for i, v in enumerate(targets)]
+            if protocol.get("floor_invalid") or protocol.get("cap_repeat"):
                 require(row.get("learning_rewards") == targets, "learning rewards")
             else:
                 require("learning_rewards" not in row, "unexpected learning rewards")
@@ -394,3 +402,26 @@ def first_difference(left, right):
             result["outcomes"] += 1
             result["failures"] += int(not a["won"])
     return result
+
+
+def duplicate_replay_budget(rows):
+    """Hypothetical savings for deterministic siblings, never recorded as real savings."""
+    counts = dict(draws=0, replay_steps=0, duplicate_draws=0, duplicate_replays=0, conflicts=0)
+    for row in rows:
+        if row["event"] != "group":
+            continue
+        depth = len(row["prefix"])
+        seen = {}
+        for i, action in enumerate(row["actions"]):
+            result = (row["observations"][i], row["terminal"][i], row["won"][i],
+                      row["scores"][i] if "scores" in row else None)
+            counts["draws"] += 1
+            counts["replay_steps"] += depth
+            if action in seen:
+                if seen[action] != result:
+                    counts["conflicts"] += 1
+                else:
+                    counts["duplicate_draws"] += 1
+                    counts["duplicate_replays"] += depth
+            seen[action] = result
+    return counts

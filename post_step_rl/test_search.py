@@ -161,3 +161,30 @@ class TestSearch(unittest.TestCase):
                 self.assertEqual(events[0]["expanded"], [1, 0])
             else:
                 self.assertNotIn("expanded", events[0])
+
+    def test_repeat_cap_preserves_order_and_terminal_reward(self):
+        class Deep(Game):
+            def step(self, action):
+                state, won, _, info = super().step(action)
+                return state, won, self.depth == 3, info
+
+        class Scores(Table):
+            def rewards(self, path, children):
+                return [.1, .9]
+
+        events = []
+        search(Deep(), "x", Scores(g=2), Policy(), events.append,
+               max_groups=3, adaptive=False, cap_repeat=True)
+        groups = [e for e in events if e["event"] == "group"]
+        self.assertEqual([e["order"] for e in groups], [[1, 0]]*3)
+        self.assertEqual([e["learning_rewards"] for e in groups],
+                         [(.1, .9), (.1, .1), (.1, .9)])
+        self.assertEqual([e["after"] for e in groups], [1, 1, 2])
+
+    def test_duplicate_replay_budget_counts_only_matched_transitions(self):
+        from .ledger import duplicate_replay_budget
+        group = dict(event="group", prefix=["go","wait"], actions=["x","x","y","y"],
+                     observations=["a","a","b","c"], terminal=[False]*4, won=[0]*4)
+        x = duplicate_replay_budget([group, dict(event="boundary")])
+        self.assertEqual(x, dict(draws=4, replay_steps=8, duplicate_draws=1,
+                                 duplicate_replays=2, conflicts=1))

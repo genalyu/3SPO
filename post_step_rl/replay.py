@@ -112,6 +112,7 @@ def replay_episode(game, task, table, rows, decode, protocol, version=0):
         game, task, episode, policy, compare, max_groups=protocol["max_groups"],
         mode=protocol["mode"], backtrack=not protocol["no_backtrack"],
         adaptive=not protocol["uniform"], max_outcomes=protocol["leaf_cap"],
+        cap_repeat=protocol.get("cap_repeat", False),
         floor_invalid=protocol.get("floor_invalid", False),
         unique_branches=protocol.get("unique_branches", False),
         react=protocol["react"], task_key=table.task if protocol.get("task_statistics") else None)
