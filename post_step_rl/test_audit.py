@@ -70,3 +70,18 @@ class TestAudit(unittest.TestCase):
                       [source(a,c),source(dict(b, rank=1, world=2, sampling_seed=42))]):
             with self.assertRaises(ValueError):
                 list(shard_records(keys, files, 42, []))
+
+    def test_invalid_breakdown(self):
+        for answer, cause in [(None, "unrecorded"), ("<action>go", "no_match"),
+                              ("<action>back</action>", "unavailable"),
+                              ("<action>go</action>"*2, "multiple")]:
+            step = dict(prompt=prompt("room", [], "room", ["go"]), executed="invalid action",
+                        action=None, done=True, won=1, observation="end",
+                        prompt_tokens=5, generation_tokens=512)
+            if answer is not None:
+                step["answer"] = answer
+            row = dict(task="one", seed=1, split="valid_seen", steps=[step], success=1)
+            r = audit({"one": 1}, [row], "valid_seen", 1, Stub())
+            self.assertEqual(r["invalid_by_reason"][cause], 1)
+            self.assertEqual(sum(r["invalid_by_reason"].values()), r["invalid"])
+            self.assertEqual(r["invalid_at_limit"], 1)

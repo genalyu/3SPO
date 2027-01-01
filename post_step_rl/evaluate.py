@@ -28,8 +28,12 @@ def prompt(initial, history, obs, choices, react=False):
     )
 
 
+def action_matches(text):
+    return re.findall(r"<action>\s*([^<>]+?)\s*</action>", text)
+
+
 def parse(text, choices):
-    matches = re.findall(r"<action>\s*([^<>]+?)\s*</action>", text)
+    matches = action_matches(text)
     return matches[0] if len(matches) == 1 and matches[0] in choices else None
 
 

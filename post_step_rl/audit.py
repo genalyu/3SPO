@@ -5,7 +5,7 @@ import json
 from pathlib import Path
 
 from .alfworld import Game, games
-from .evaluate import parse, prompt
+from .evaluate import action_matches, parse, prompt
 
 
 def check_row(row, game, task):
@@ -56,6 +56,8 @@ def audit(tasks, rows, split, seed, game, react=False, no_native_thinking=False)
     native = react and not no_native_thinking
     seen = {}
     failed_periods = {}
+    causes = dict(unrecorded=0, no_match=0, multiple=0, unavailable=0)
+    capped_invalid = 0
     steps = invalid = tokens = answers = at_limit = repeats = 0
     for row in rows:
         key = row["task"]
@@ -81,13 +83,22 @@ def audit(tasks, rows, split, seed, game, react=False, no_native_thinking=False)
             repeats += int(previous is not None and previous == s["action"])
             previous = s["action"]
             steps += 1
-            invalid += int(s["action"] is None)
+            if s["action"] is None:
+                invalid += 1
+                capped_invalid += int(s["generation_tokens"] == 512)
+                if "answer" not in s:
+                    causes["unrecorded"] += 1
+                else:
+                    count = len(action_matches(s["answer"]))
+                    causes["no_match" if not count else
+                           "multiple" if count > 1 else "unavailable"] += 1
             tokens += s["prompt_tokens"] + s["generation_tokens"]
     if seen.keys() != tasks.keys() or not seen:
         raise ValueError("incomplete task set")
     if answers not in (0, steps):
         raise ValueError("partial answer records")
-    return dict(failed_tail_periods=failed_periods,
+    return dict(invalid_by_reason=causes, invalid_at_limit=capped_invalid,
+                failed_tail_periods=failed_periods,
                 periodic_failures=sum(p > 0 for p in failed_periods.values()),
                 constant_failures=sum(p == 1 for p in failed_periods.values()),
                 answers_checked=answers, generation_at_limit=at_limit, repeats=repeats,
