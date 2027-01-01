@@ -79,7 +79,7 @@ class RecordedPolicy:
         self.version += 1
 
 
-def replay_episode(game, task, table, rows, decode, protocol, version=0):
+def replay_episode(game, task, table, rows, decode, protocol, version=0, *, probe_shop=False):
     policy = RecordedPolicy(rows, decode, version)
     counter = Counter(invalid=0, duplicates=0, at_horizon=0)
 
@@ -112,6 +112,7 @@ def replay_episode(game, task, table, rows, decode, protocol, version=0):
         game, task, episode, policy, compare, max_groups=protocol["max_groups"],
         mode=protocol["mode"], backtrack=not protocol["no_backtrack"],
         adaptive=not protocol["uniform"], max_outcomes=protocol["leaf_cap"],
+        replay_probe=counter if probe_shop else None,
         cap_repeat=protocol.get("cap_repeat", False),
         floor_invalid=protocol.get("floor_invalid", False),
         unique_branches=protocol.get("unique_branches", False),
@@ -135,9 +136,12 @@ def main():
     p.add_argument("--parent", action="append", type=Path, default=[],
                    help="previous run directories in chronological order")
     p.add_argument("--branch-workers", type=int, default=0, choices=range(8))
+    p.add_argument("--probe-shop", action="store_true",
+                   help="check sibling reuse against original WebShop traces")
     args = p.parse_args()
     manifest = json.loads(args.manifest.read_text())
     protocol = manifest["protocol"]
+    require(not args.probe_shop or protocol.get("webshop"), "WebShop probe only")
     require(not protocol.get("resume"), "full history required")
     table = GateAudit(from_args(SimpleNamespace(**protocol)))
     tok = AutoTokenizer.from_pretrained(args.tokenizer, local_files_only=True)
@@ -175,7 +179,14 @@ def main():
                 table.begin(key)
                 summary, version = replay_episode(
                     game, tasks[key], table, checked(),
-                    lambda ids: tok.decode(ids, skip_special_tokens=True), protocol, version)
+                    lambda ids: tok.decode(ids, skip_special_tokens=True), protocol, version,
+                    probe_shop=args.probe_shop)
+                if args.probe_shop:
+                    for kind, source in (("steps", "replays"), ("actions", "interactions")):
+                        actual = summary.get("executed_" + kind, 0)
+                        saved = summary.get("saved_" + kind, 0)
+                        require(actual + saved == summary[source], "probe accounting")
+                        print("probe", i, kind, actual, saved, flush=True)
                 gates = table.summary
                 require(gates["observed_closed"] == summary["pruned"], "gate mismatch")
                 require(gates["decisions"] == summary["groups"] + summary["pruned"], "visits")

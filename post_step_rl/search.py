@@ -36,7 +36,7 @@ class Branch:
 
 def search(game, task, table, policy, log, *, max_groups, mode="immediate",
            backtrack=True, adaptive=True, max_outcomes=None, react=False, task_key=None, unique_branches=False,
-           floor_invalid=False, cap_repeat=False):
+           floor_invalid=False, cap_repeat=False, replay_probe=None):
     """Run a search up to a hard resource cutoff, counting only completed leaves.
 
     policy.sample returns an immutable group with texts and a version.
@@ -105,19 +105,34 @@ def search(game, task, table, policy, log, *, max_groups, mode="immediate",
             if len(futures) != n - 1:
                 raise RuntimeError("missing sibling")
             stats["replays"] += (n - 1) * len(node.actions)
+        # Offline probe only. Preserve logical counts for exact comparison with source logs.
+        cache = {}
+        if replay_probe is not None and not shopping:
+            raise ValueError("replay probe requires WebShop")
         for i, text in enumerate(samples.texts):
-            if i and futures is None:
-                restore(game, task, node.actions, node.states)
-                stats["replays"] += len(node.actions)
-                if choices != sorted(game.state.admissible_commands):
-                    raise RuntimeError("Restored action set differs")
             if shopping:
                 action, valid = game.parse(text)
                 details["valid"].append(valid)
             else:
                 action = parse(text, choices) or "invalid action"
-            obs, won, done, info = (futures[i-1].result() if i and futures is not None
-                                    else game.step(action))
+            hit = replay_probe is not None and action in cache
+            if i and futures is None:
+                if not hit:
+                    restore(game, task, node.actions, node.states)
+                stats["replays"] += len(node.actions)
+                if not hit and choices != sorted(game.state.admissible_commands):
+                    raise RuntimeError("Restored action set differs")
+            if hit:
+                obs, won, done, info = cache[action]
+                replay_probe["saved_steps"] += len(node.actions)
+                replay_probe["saved_actions"] += 1
+            else:
+                obs, won, done, info = (futures[i-1].result() if i and futures is not None
+                                        else game.step(action))
+                if replay_probe is not None:
+                    cache[action] = (obs, won, done, dict(info))
+                    replay_probe["executed_steps"] += len(node.actions)
+                    replay_probe["executed_actions"] += 1
             if shopping:
                 details["scores"].append(info["task_score"])
                 details["ended"].append(info["terminal"])

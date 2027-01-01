@@ -38,6 +38,37 @@ class Policy:
 
 
 class TestSearch(unittest.TestCase):
+    def test_shop_replay_probe(self):
+        from collections import Counter
+        class Shop(Game):
+            calls = 0
+            def question(self, *args):
+                return "shop"
+            def parse(self, text):
+                return text.lower(), text.islower()
+            def step(self, action):
+                self.calls += 1
+                obs, won, done, _ = super().step(action)
+                return obs, won, done, dict(task_score=won, terminal=done)
+        class Draws(Policy):
+            def sample(self, q, n):
+                return SimpleNamespace(version=self.version, texts=("go", "GO", "wait", "go")[:n])
+        def run(probe):
+            events, game = [], Shop()
+            stats, _, _ = search(game, "x", Table(g=4), Draws(), events.append,
+                                  max_groups=2, adaptive=False, replay_probe=probe)
+            for row in events:
+                row.pop("decision_seconds", None)
+            return game.calls, events, stats
+        probe = Counter()
+        calls, events, stats = run(None)
+        actual, new, logical = run(probe)
+        self.assertEqual((events, stats), (new, logical))
+        self.assertEqual(calls-actual, 6)
+        self.assertEqual(probe, dict(saved_steps=2, saved_actions=4,
+                                     executed_steps=2, executed_actions=4))
+        self.assertEqual(events[0]["valid"], [True, False, True, True])
+
     def test_invalid_floor_keeps_search_order(self):
         class Invalid(Policy):
             def sample(self, q, n):
