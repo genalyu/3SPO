@@ -35,9 +35,27 @@ def check_row(row, game, task):
         raise ValueError("invalid terminal outcome")
 
 
+def tail_period(steps):
+    """Shortest repeated suffix of valid action/feedback pairs, not engine states.
+
+    Require at least three full cycles and six steps. A changed observation
+    breaks a repetition even if the same admissible command was executed.
+    """
+    pairs = [(s["action"], s["observation"]) for s in steps]
+    for period in range(1, len(pairs) // 3 + 1):
+        length = max(6, 3 * period)
+        if len(pairs) < length:
+            continue
+        tail = pairs[-length:]
+        if all(a is not None for a, _ in tail) and tail[period:] == tail[:-period]:
+            return period
+    return 0
+
+
 def audit(tasks, rows, split, seed, game, react=False, no_native_thinking=False):
     native = react and not no_native_thinking
     seen = {}
+    failed_periods = {}
     steps = invalid = tokens = answers = at_limit = repeats = 0
     for row in rows:
         key = row["task"]
@@ -54,6 +72,8 @@ def audit(tasks, rows, split, seed, game, react=False, no_native_thinking=False)
         except Exception as exc:
             raise ValueError(f"task {key} failed verification") from exc
         seen[key] = row["success"]
+        if not row["success"]:
+            failed_periods[key] = tail_period(row["steps"])
         previous = None
         for s in row["steps"]:
             answers += int("answer" in s)
@@ -67,7 +87,10 @@ def audit(tasks, rows, split, seed, game, react=False, no_native_thinking=False)
         raise ValueError("incomplete task set")
     if answers not in (0, steps):
         raise ValueError("partial answer records")
-    return dict(answers_checked=answers, generation_at_limit=at_limit, repeats=repeats,
+    return dict(failed_tail_periods=failed_periods,
+                periodic_failures=sum(p > 0 for p in failed_periods.values()),
+                constant_failures=sum(p == 1 for p in failed_periods.values()),
+                answers_checked=answers, generation_at_limit=at_limit, repeats=repeats,
                 react=react, native_thinking=native, split=split, seed=seed, n=len(seen), wins=sum(seen.values()),
                 steps=steps, invalid=invalid, tokens=tokens, outcomes=seen)
 

@@ -15,6 +15,18 @@ class Stub:
 
 
 class TestAudit(unittest.TestCase):
+    def test_valid_periodic_suffix(self):
+        from .audit import tail_period
+        a = dict(action="go", observation="room")
+        b = dict(action="back", observation="hall")
+        self.assertEqual(tail_period([a]*5), 0)
+        self.assertEqual(tail_period([a]*6), 1)
+        self.assertEqual(tail_period([b] + [a,b]*3), 2)
+        self.assertEqual(tail_period([a,b]*2), 0)
+        self.assertEqual(tail_period([a]*6 + [dict(a, observation="moved")]), 0)
+        self.assertEqual(tail_period([dict(a, action=None)]*50), 0)
+        self.assertEqual(tail_period([a,b,dict(a, observation="cellar")]*3), 3)
+
     def test_validate_and_reject_corruption(self):
         step = dict(prompt=prompt("room", [], "room", ["go"]), executed="go", action="go",
                     done=True, won=1, observation="end", prompt_tokens=5, generation_tokens=3)
