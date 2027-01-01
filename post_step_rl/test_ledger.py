@@ -32,6 +32,13 @@ class LedgerTest(unittest.TestCase):
             rows = [group, dict(common, event="outcome", won=1),
                     dict(common, event="boundary", stats=stats, version=1, pending=0, frontier=0)]
             self.assertEqual(audit(rows, final)["generation"], 3)
+            filtered = dict(final, protocol=dict(final["protocol"], unique_branches=True))
+            branch = dict(group, order=[1,0], expanded=[1,0])
+            self.assertEqual(audit([branch]+rows[1:], filtered)["interactions"], 2)
+            with self.assertRaisesRegex(ValueError, "expanded branches"):
+                audit([dict(branch, expanded=[1])]+rows[1:], filtered)
+            with self.assertRaisesRegex(ValueError, "unexpected branch filter"):
+                audit([branch]+rows[1:], final)
             from .ledger import repeat_credit
             repeated = [dict(group, prefix=["b"]), rows[1],
                         dict(rows[2], stats=dict(stats, replays=2))]
@@ -109,3 +116,18 @@ class LedgerTest(unittest.TestCase):
         rows[3]["rewards"][0] = .4
         with self.assertRaisesRegex(ValueError,"reward reconstruction"):
             closed_credit(rows,final)
+
+    def test_partial_branch_counts(self):
+        from .ledger import branch_counts
+        g = dict(event="group", episode=1, group=0, prefix=["go"], actions=["go"]*2,
+                 observations=["x"]*2, terminal=[False]*2, won=[0]*2, rewards=[0]*2)
+        h = dict(g, group=1, observations=["x","y"], rewards=[0,1])
+        end = dict(event="boundary", episode=1, stats=dict(groups=2))
+        a,b = branch_counts([g,h,end,dict(g,episode=2)])
+        self.assertEqual((a["repeated_prefixes"],a["identical_siblings"],a["all_identical"],
+                          a["tied_groups"],a["draws"]), (1,1,1,1,4))
+        self.assertTrue(a["finished"])
+        self.assertFalse(b["finished"])
+        self.assertEqual(b["repeated_prefixes"],0)
+        with self.assertRaises(ValueError):
+            branch_counts([h])

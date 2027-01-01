@@ -35,7 +35,7 @@ class Branch:
 
 
 def search(game, task, table, policy, log, *, max_groups, mode="immediate",
-           backtrack=True, adaptive=True, max_outcomes=None, react=False, task_key=None):
+           backtrack=True, adaptive=True, max_outcomes=None, react=False, task_key=None, unique_branches=False):
     """Run a search up to a hard resource cutoff, counting only completed leaves.
 
     policy.sample returns an immutable group with texts and a version.
@@ -139,6 +139,16 @@ def search(game, task, table, policy, log, *, max_groups, mode="immediate",
             pending.append((samples, rewards))
         order = sorted(range(n), key=rewards.__getitem__, reverse=True)
         chosen = order if backtrack else order[:1]
+        if unique_branches:
+            # All draws still enter the policy loss. Only DFS expansion changes.
+            visited = set()
+            unique = []
+            for i in chosen:
+                if children[i] not in visited:
+                    visited.add(children[i])
+                    unique.append(i)
+            chosen = unique
+            details["expanded"] = chosen
         stack.extend(children[i] for i in reversed(chosen))
         if hasattr(policy, "synchronize"):
             policy.synchronize()

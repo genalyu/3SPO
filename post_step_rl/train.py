@@ -39,6 +39,8 @@ def get_args():
     p.add_argument("--mode", choices=["immediate", "delayed", "batch", "grpo", "hgpo"], required=True)
     p.add_argument("--leaf-cap", type=int)
     p.add_argument("--no-backtrack", action="store_true")
+    p.add_argument("--unique-branches", action="store_true",
+                   help="Expand identical siblings once, retaining every sampled response for learning")
     p.add_argument("--uniform", action="store_true")
     p.add_argument("--react", action="store_true")
     p.add_argument("--resume", type=Path)
@@ -66,7 +68,7 @@ def get_args():
         p.error("--no-native-thinking requires --react")
     if min(args.episodes, args.save_every, args.max_groups, args.learning_rate) <= 0:
         p.error("Positive training budgets and learning rate required")
-    if args.mode in ("grpo", "hgpo") and (args.leaf_cap or args.no_backtrack or args.uniform):
+    if args.mode in ("grpo", "hgpo") and (args.leaf_cap or args.no_backtrack or args.uniform or args.unique_branches):
         p.error("search switches are inapplicable to trajectory training")
     if args.parallel_trajectories and args.mode not in ("grpo", "hgpo"):
         p.error("parallel trajectories require GRPO or HGPO")
@@ -148,6 +150,8 @@ def main():
                 ("root", "base", "output", "resume", "episodes", "save_every", "save_at")}
     if not args.branch_workers:
         protocol.pop("branch_workers", None)
+    if not args.unique_branches:
+        protocol.pop("unique_branches", None)
     if not args.task_statistics:
         protocol.pop("task_statistics", None)
     if args.mode in ("grpo", "hgpo"):
@@ -238,7 +242,7 @@ def main():
                     game, tasks[key], observed, policy, record, max_groups=args.max_groups,
                     max_outcomes=args.leaf_cap, mode=args.mode, backtrack=not args.no_backtrack,
                     adaptive=not args.uniform, react=args.react,
-                    task_key=key if args.task_statistics else None)
+                    task_key=key if args.task_statistics else None, unique_branches=args.unique_branches)
                 if observed.summary["observed_closed"] != stats["pruned"]:
                     raise ValueError("gate accounting mismatch")
                 record(dict(event="boundary", stats=stats, pending=len(pending),

@@ -68,6 +68,18 @@ def audit(rows, final, previous=None):
             require(all(math.isfinite(x) for k in ("behavior_lp", "reference_lp", "rewards")
                         for x in row[k]), "nonfinite")
             require(row["group"] == counts["groups"] and row["behavior"] == version, "version")
+            if protocol.get("unique_branches"):
+                order = sorted(range(n), key=row["rewards"].__getitem__, reverse=True)
+                require(row["order"] == order, "branch order")
+                if protocol.get("no_backtrack"):
+                    order = order[:1]
+                first = {}
+                for i in order:
+                    key = tuple(row[k][i] for k in ("actions", "observations", "won", "terminal"))
+                    first.setdefault(key, i)
+                require(row["expanded"] == list(first.values()), "expanded branches")
+            else:
+                require("expanded" not in row, "unexpected branch filter")
             changed = len(set(row["rewards"])) > 1
             counts["updates" if changed else "skipped"] += 1
             version += int(immediate and changed)
@@ -291,3 +303,45 @@ def closed_credit(rows, final):
     totals = audit(observe(), final)
     require(result["groups"] == totals["groups"], "group count")
     return result
+
+
+def branch_counts(rows):
+    """Describe observed search prefixes, including unfinished episodes.
+
+    Repeated prefixes need not give identical draws. These counts are not a
+    counterfactual estimate of the cost or return of a different search policy.
+    """
+    reports = []
+    prefixes = set()
+    for row in rows:
+        if row["event"] not in ("group", "boundary"):
+            continue
+        index = row["episode"]
+        if not reports or reports[-1]["episode"] != index:
+            if reports:
+                require(reports[-1]["finished"] and index == reports[-1]["episode"]+1,
+                        "episode transition")
+            prefixes.clear()
+            reports.append(dict(episode=index, finished=False, groups=0, draws=0,
+                                identical_siblings=0, repeated_prefixes=0,
+                                tied_groups=0, all_identical=0))
+        report = reports[-1]
+        require(not report["finished"], "event after boundary")
+        if row["event"] == "boundary":
+            require(report["groups"] == row["stats"]["groups"], "group total")
+            report["finished"] = True
+            continue
+        require(row["group"] == report["groups"], "group order")
+        keys = ("actions", "observations", "won", "terminal")
+        n = len(row["rewards"])
+        require(n > 0 and all(len(row[k]) == n for k in keys), "candidate count")
+        distinct = len(set(zip(*(row[k] for k in keys))))
+        prefix = tuple(row["prefix"])
+        report["repeated_prefixes"] += int(prefix in prefixes)
+        prefixes.add(prefix)
+        report["groups"] += 1
+        report["draws"] += n
+        report["identical_siblings"] += n-distinct
+        report["all_identical"] += int(n > 1 and distinct == 1)
+        report["tied_groups"] += int(len(set(row["rewards"])) == 1)
+    return reports

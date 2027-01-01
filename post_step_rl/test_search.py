@@ -99,3 +99,27 @@ class TestSearch(unittest.TestCase):
         self.assertEqual(p.batch_size, 3)
         self.assertEqual(stats["updates"], 1)
         self.assertFalse(stack or pending)
+
+    def test_identical_siblings_keep_all_training_samples(self):
+        class DuplicatePolicy(Policy):
+            def sample(self, q, n):
+                group = super().sample(q, n)
+                group.texts = group.texts + (group.texts[1],)
+                return group
+
+            def learn(self, group, rewards):
+                assert len(group.texts) == len(rewards) == 3
+                super().learn(group, rewards)
+
+        for unique, groups, leaves in [(False, 4, 9), (True, 3, 4)]:
+            events = []
+            stats, stack, pending = search(Game(), "x", Table(g=3), DuplicatePolicy(),
+                events.append, max_groups=20, adaptive=False, unique_branches=unique)
+            self.assertFalse(stack or pending)
+            self.assertEqual((stats["groups"], stats["outcomes"]), (groups, leaves))
+            self.assertEqual(stats["interactions"], groups*3)
+            self.assertEqual(events[0]["order"], [1, 2, 0])
+            if unique:
+                self.assertEqual(events[0]["expanded"], [1, 0])
+            else:
+                self.assertNotIn("expanded", events[0])
