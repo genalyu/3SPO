@@ -134,6 +134,51 @@ def shopping(left, right, seeds):
                          for k in arms[0][seeds[0]]})
 
 
+def fixed_seed_table(arms, seed=42):
+    """Summarize already reconciled training histories and replayed ALFWorld reports."""
+    names = ("search", "grpo", "hgpo")
+    splits = ("valid_seen", "valid_unseen")
+    if set(arms) != set(names):
+        raise ValueError("missing comparison arm")
+    out = dict(seed=seed, scope="single_seed", training={}, evaluation={}, pairs={})
+    protocol = None
+    for name in names:
+        meta, budget, reports = arms[name]
+        p = meta["protocol"]
+        key = tuple(p[k] for k in ("seed","model_config","react","no_native_thinking",
+                                    "learning_rate","fp32_master")) + (meta["index"],)
+        if protocol is None:
+            protocol = key
+        if key != protocol or p["seed"] != seed or p["mode"] != ("batch" if name=="search" else name):
+            raise ValueError("training protocol mismatch")
+        b = budget["totals"] if name == "search" else budget
+        replay = b["replays"] if name == "search" else 0
+        if (budget["episodes"] != meta["index"] or meta["version"] != b["updates"]
+                or b["prompt"] + b["generation"] != meta["tokens"] or
+                not 0 <= budget["solved"] <= budget["episodes"] or
+                min(b["prompt"], b["generation"], b["interactions"]) <= 0 or replay < 0):
+            raise ValueError("training accounting mismatch")
+        out["training"][name] = dict(episodes=budget["episodes"], solved=budget["solved"],
+            updates=b["updates"], interactions=b["interactions"], replay_steps=replay,
+            simulator_steps=b["interactions"]+replay, prompt_tokens=b["prompt"],
+            generated_tokens=b["generation"])
+        out["evaluation"][name] = {}
+        for split in splits:
+            r = reports[split]
+            if (r["split"] != split or r["react"] != p["react"] or
+                    r["native_thinking"] != (p["react"] and not p["no_native_thinking"]) or
+                    not r["shards"] or r["answers_checked"] != r["steps"] or
+                    not 0 <= r["invalid"] <= r["steps"] or not r["n"] <= r["steps"] <= 50*r["n"]):
+                raise ValueError("evaluation protocol mismatch")
+            out["evaluation"][name][split] = dict(n=r["n"], wins=r["wins"],
+                success_pct=100*r["wins"]/r["n"], steps=r["steps"], invalid=r["invalid"],
+                invalid_pct=100*r["invalid"]/r["steps"], shards=r["shards"])
+    for split in splits:
+        out["pairs"][split] = {name:compare([arms["search"][2][split]],
+            [arms[name][2][split]], [seed]) for name in names[1:]}
+    return out
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--seeds", nargs="+", type=int, required=True)

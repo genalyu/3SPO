@@ -76,3 +76,31 @@ class PairedTest(unittest.TestCase):
         for change in (dict(world=1), dict(inventory="other"), dict(task_scores=[1.]*500)):
             with self.assertRaises(ValueError):
                 shopping(left, [dict(right[0], **change)]+right[1:], self.seeds)
+
+    def test_fixed_seed_table(self):
+        from .paired import fixed_seed_table
+        arms = {}
+        for name in ("search","grpo","hgpo"):
+            p = dict(seed=42,model_config="same",react=True,no_native_thinking=True,
+                     learning_rate=1e-6,fp32_master=True,mode="batch" if name=="search" else name)
+            m = dict(protocol=p,index=16,version=12,tokens=400)
+            b = dict(episodes=16,solved=5,interactions=100,prompt=300,generation=100,updates=12)
+            if name=="search":
+                b=dict(episodes=16,solved=5,totals=dict(b,replays=350))
+            pairs = {}
+            for split,n in (("valid_seen",140),("valid_unseen",134)):
+                pairs[split]=dict(report(42,10),split=split,n=n,steps=250,invalid=25,
+                    answers_checked=250,native_thinking=False,
+                    outcomes={str(i):i<10 for i in range(n)},
+                    shards=[dict(rank=0,world=1,sampling_seed=42,n=n)])
+            arms[name]=m,b,pairs
+        x=fixed_seed_table(arms)
+        self.assertEqual(x["training"]["search"]["simulator_steps"],450)
+        self.assertEqual(x["training"]["hgpo"]["simulator_steps"],100)
+        self.assertEqual(x["pairs"]["valid_unseen"]["grpo"]["tasks"]["both"],10)
+        for obj,k,v in [(m,"tokens",401),(p,"learning_rate",.1),(pairs["valid_seen"],"answers_checked",0)]:
+            old=obj[k]
+            obj[k]=v
+            with self.assertRaises(ValueError):
+                fixed_seed_table(arms)
+            obj[k]=old
