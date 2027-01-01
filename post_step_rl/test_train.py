@@ -60,6 +60,39 @@ class TestTraining(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "manifest mismatch"):
                 resume(p, Table(), path, {"seed": 42})
 
+    @patch("torch.cuda.set_rng_state")
+    @patch("torch.cuda.get_rng_state", return_value=torch.get_rng_state())
+    def test_unchanged_version(self, get_rng, set_rng):
+        from .evaluate import checkpoint_source
+        a = torch.nn.Parameter(torch.ones(2))
+        opt = torch.optim.AdamW([a])
+        a.sum().backward()
+        opt.step()
+        stub = SimpleNamespace(save_pretrained=lambda p: (p/"weights").touch())
+        p = SimpleNamespace(actor=stub, tok=stub, version=1, tokens=5, opt=opt)
+        table = Table()
+        protocol = dict(seed=42, mode="immediate")
+        with tempfile.TemporaryDirectory() as root:
+            first, second, third = [Path(root)/f"step-{i}" for i in range(1, 4)]
+            save(p, table, first, 1, protocol)
+            table.record(["later"], True)
+            p.tokens = 11
+            save(p, table, second, 2, protocol)
+            self.assertFalse((second/"weights").exists())
+            self.assertEqual(checkpoint_source(second), first)
+            target = Table()
+            p.opt = torch.optim.AdamW([a])
+            p.tokens = 0
+            self.assertEqual(resume(p, target, second, protocol), 2)
+            self.assertEqual((p.tokens, target.count["later"], p.opt.state[a]["step"]), (11, 1, 1))
+            p.version += 1
+            save(p, table, third, 3, protocol)
+            self.assertEqual(checkpoint_source(third), third)
+            marker = second/"complete.json"
+            marker.write_text(json.dumps(dict(json.loads(marker.read_text()), version=3)))
+            with self.assertRaises(ValueError):
+                checkpoint_source(second)
+
     def test_history(self):
         from .ledger import chain
         protocol = dict(mode="immediate", seed=42)

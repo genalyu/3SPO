@@ -40,7 +40,28 @@ def render(tokenizer, question, react=False):
     )
 
 
+def checkpoint_source(path):
+    """Resolve an unchanged model within the same run, never across runs."""
+    path = Path(path)
+    marker = path / "complete.json"
+    if not marker.is_file():
+        return path
+    meta = json.loads(marker.read_text())
+    if "source_step" not in meta:
+        return path
+    step = meta["source_step"]
+    if type(step) is not int or not 0 < step < meta["index"]:
+        raise ValueError("invalid source step")
+    source = path.parent / f"step-{step}"
+    parent = json.loads((source / "complete.json").read_text())
+    if ("source_step" in parent or parent["index"] != step or
+            any(parent[k] != meta[k] for k in ("version", "protocol"))):
+        raise ValueError("checkpoint source mismatch")
+    return source
+
+
 def load_model(path):
+    path = checkpoint_source(path)
     import torch
     from transformers import AutoTokenizer, Qwen3_5ForConditionalGeneration
     tok = AutoTokenizer.from_pretrained(path, local_files_only=True, padding_side="left")

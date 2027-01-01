@@ -11,7 +11,7 @@ import torch
 from .alfworld import Game, games
 from .ledger import canonical_protocol
 from .variants import options, from_args
-from .evaluate import load_model
+from .evaluate import load_model, checkpoint_source
 from .policy import Policy
 from .master import MasterAdamW
 from .search import search
@@ -87,16 +87,26 @@ def schedule(keys, seed, episodes):
 def save(policy, table, directory, index, protocol):
     started = time.monotonic()
     directory.mkdir()
-    policy.actor.save_pretrained(directory)
-    policy.tok.save_pretrained(directory)
+    base = getattr(policy, "_saved_version", None)
+    link = {}
+    if (base and base[0] == directory.parent and base[1] == policy.version
+            and base[2] < index and base[3] == protocol):
+        link["source_step"] = base[2]
+        optimizer = None
+    else:
+        policy.actor.save_pretrained(directory)
+        policy.tok.save_pretrained(directory)
+        optimizer = (policy.opt.save_parts(directory) if isinstance(policy.opt, MasterAdamW)
+                     else policy.opt.state_dict())
     state = dict(index=index, version=policy.version, tokens=policy.tokens,
                  count=dict(table.count), win=dict(table.win), protocol=protocol,
                  cpu=torch.get_rng_state(), cuda=torch.cuda.get_rng_state(),
-                 random=random.getstate(), optimizer=(policy.opt.save_parts(directory)
-                     if isinstance(policy.opt, MasterAdamW) else policy.opt.state_dict()))
+                 random=random.getstate(), optimizer=optimizer, **link)
     torch.save(state, directory / "training.pt")
     (directory / "complete.json").write_text(json.dumps(
-        dict(index=index, version=policy.version, tokens=policy.tokens, protocol=protocol)))
+        dict(index=index, version=policy.version, tokens=policy.tokens, protocol=protocol, **link)))
+    if not link and directory.name == f"step-{index}":
+        policy._saved_version = (directory.parent, policy.version, index, dict(protocol))
     print("checkpoint", index, "write_seconds", round(time.monotonic()-started, 3), flush=True)
 
 
@@ -109,6 +119,15 @@ def resume(policy, table, directory, protocol):
         raise ValueError("checkpoint manifest mismatch")
     if canonical_protocol(state["protocol"]) != canonical_protocol(protocol):
         raise ValueError("checkpoint settings mismatch")
+    if state.get("source_step") != manifest.get("source_step"):
+        raise ValueError("checkpoint source mismatch")
+    if "source_step" in manifest:
+        directory = checkpoint_source(directory)
+        saved = torch.load(directory / "training.pt", weights_only=True, map_location="cpu")
+        if (saved["index"] != manifest["source_step"] or saved["version"] != state["version"]
+                or saved["protocol"] != state["protocol"] or state["optimizer"] is not None):
+            raise ValueError("optimizer source mismatch")
+        state["optimizer"] = saved["optimizer"]
     if "parts" in state["optimizer"]:
         policy.opt.load_parts(directory, state["optimizer"])
     else:
