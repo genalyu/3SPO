@@ -104,3 +104,20 @@ class PairedTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 fixed_seed_table(arms)
             obj[k]=old
+        base, budget, reports = arms["search"]
+        from .paired import search_pair
+        tasks = list(range(16))
+        budget["totals"]["groups"] = 18
+        control = base, budget, tasks, reports
+        changed = dict(base, protocol=dict(base["protocol"], learning_rate=1e-7))
+        other = dict(budget, totals=dict(budget["totals"], groups=39))
+        treatment = changed, other, tasks, reports
+        pair = search_pair(control, treatment, "learning_rate")
+        self.assertEqual(pair["training"]["variant"]["groups"], 39)
+        self.assertEqual(pair["training"]["control"]["groups"], 18)
+        for invalid in (control, (changed, other, tasks[::-1], reports),
+                        (dict(changed, tokens=401), other, tasks, reports),
+                        (dict(changed, protocol=dict(changed["protocol"], floor_invalid=True)),
+                         other, tasks, reports)):
+            with self.assertRaises(ValueError):
+                search_pair(control, invalid, "learning_rate")

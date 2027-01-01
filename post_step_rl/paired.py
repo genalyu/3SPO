@@ -134,6 +134,45 @@ def shopping(left, right, seeds):
                          for k in arms[0][seeds[0]]})
 
 
+def search_pair(control, variant, change):
+    """Report actual costs for one intervention on identical ordered training tasks."""
+    allowed = {"learning_rate", "floor_invalid", "guard_closed", "task_statistics"}
+    if change not in allowed:
+        raise ValueError("unrecognized intervention")
+    base = control[0]["protocol"]
+    modified = variant[0]["protocol"]
+    if (change not in modified or modified[change] == base.get(change, False)
+            or modified != dict(base, **{change: modified[change]})):
+        raise ValueError("expected one intervention")
+    seed = base["seed"]
+    tasks = list(control[2])
+    if (not tasks or len(set(tasks)) != len(tasks) or list(variant[2]) != tasks
+            or base["mode"] not in ("batch", "immediate") or base.get("webshop")):
+        raise ValueError("incompatible search tasks")
+    result = dict(seed=seed, change=change, training={}, pairs={})
+    for label, (meta, report, _, evaluations) in zip(("control", "variant"), (control, variant)):
+        b = report["totals"]
+        if (report["episodes"] != len(tasks) or meta["index"] != len(tasks)
+                or b["prompt"] + b["generation"] != meta["tokens"]
+                or b["updates"] != meta["version"] or b["groups"] < 1
+                or b["interactions"] < b["groups"] or b["replays"] < 0
+                or not 0 <= report["solved"] <= len(tasks)):
+            raise ValueError("inconsistent training costs")
+        result["training"][label] = dict(episodes=len(tasks), solved=report["solved"],
+            groups=b["groups"], updates=b["updates"], interactions=b["interactions"],
+            replay_steps=b["replays"], simulator_steps=b["interactions"] + b["replays"],
+            prompt_tokens=b["prompt"], generated_tokens=b["generation"])
+        for split in ("valid_seen", "valid_unseen"):
+            r = evaluations[split]
+            if (r["split"] != split or r["react"] != base["react"] or
+                    r["native_thinking"] != (base["react"] and not base["no_native_thinking"])
+                    or not r["shards"] or r["answers_checked"] != r["steps"]):
+                raise ValueError("incompatible evaluation")
+    for split in ("valid_seen", "valid_unseen"):
+        result["pairs"][split] = compare([variant[3][split]], [control[3][split]], [seed])
+    return result
+
+
 def fixed_seed_table(arms, seed=42):
     """Summarize already reconciled training histories and replayed ALFWorld reports."""
     names = ("search", "grpo", "hgpo")
