@@ -146,3 +146,18 @@ class LedgerTest(unittest.TestCase):
         self.assertEqual(original[1:],guarded[1:])
         self.assertEqual(original[0],.5)
         self.assertEqual(guarded[0],.2)
+
+    def test_first_difference(self):
+        from .ledger import first_difference
+        a = dict(event="group", task="t", episode=0, group=0, behavior=0, prefix=[],
+                 prompt="q", prompt_length=1, cardinality=2, response_ids=[1], lengths=[1],
+                 actions=["x"], observations=["y"], terminal=[True], won=[0],
+                 rewards=[0], order=[0], after=0, behavior_lp=[-2.], reference_lp=[-1.])
+        b = dict(a, behavior_lp=[-2.25], decision_seconds=5)
+        loss = dict(event="outcome", episode=0, task="t", actions=["x"], won=0)
+        r = first_difference([a,loss,a], [b,loss,dict(a,response_ids=[3],rewards=[1])])
+        self.assertEqual((r["groups"],r["failures"],r["difference"]), (1,1,"response_ids"))
+        self.assertEqual(r["first_numeric"]["max_abs"],.25)
+        self.assertEqual(first_difference([a],[dict(a,rewards=[1])])["difference"],"rewards")
+        self.assertEqual(first_difference([a],[])["difference"],"right_ended")
+        self.assertIsNone(first_difference([a],[b])["difference"])

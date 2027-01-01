@@ -349,3 +349,38 @@ def branch_counts(rows):
         report["all_identical"] += int(n > 1 and distinct == 1)
         report["tied_groups"] += int(len(set(row["rewards"])) == 1)
     return reports
+
+
+def first_difference(left, right):
+    """Locate the first recorded divergence; do not infer its cause from a seed."""
+    from itertools import zip_longest
+    common = ("event", "episode", "task")
+    fields = {
+        "group": ("group", "behavior", "prefix", "prompt", "prompt_length", "cardinality",
+                  "response_ids", "lengths", "actions", "observations", "terminal", "won",
+                  "rewards", "order", "after"),
+        "outcome": ("actions", "won"),
+        "boundary": ("stats", "version", "pending", "frontier"),
+    }
+    result = dict(groups=0, outcomes=0, failures=0, first_numeric=None, difference=None)
+    for index, (a,b) in enumerate(zip_longest(left,right)):
+        if a is None or b is None:
+            result["difference"] = "left_ended" if a is None else "right_ended"
+            return result
+        require(a["event"] in fields and b["event"] in fields, "unsupported event")
+        for k in common + fields[a["event"]]:
+            if a[k] != b[k]:
+                result["difference"] = k
+                result["event_index"] = index
+                return result
+        if a["event"] == "group":
+            for k in ("behavior_lp", "reference_lp"):
+                if result["first_numeric"] is None and a[k] != b[k]:
+                    require(len(a[k]) == len(b[k]), "token score shape")
+                    result["first_numeric"] = dict(group=result["groups"], field=k,
+                        max_abs=max(abs(x-y) for x,y in zip(a[k],b[k])))
+            result["groups"] += 1
+        elif a["event"] == "outcome":
+            result["outcomes"] += 1
+            result["failures"] += int(not a["won"])
+    return result
