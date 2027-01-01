@@ -14,6 +14,20 @@ class PairedTest(unittest.TestCase):
         self.a = [report(s, 14*s) for s in self.seeds]
         self.b = [report(s, 21*s) for s in reversed(self.seeds)]
 
+    def test_one_seed(self):
+        a, b = report(42, 2), report(42, 3)
+        a["outcomes"]["0"], a["outcomes"]["9"] = False, True
+        b["outcomes"] = dict(reversed(list(b["outcomes"].items())))
+        r = compare([a], [b], [42])
+        self.assertNotIn("paired", r)
+        self.assertEqual(r["tasks"], dict(n=140, left_only=1, right_only=2,
+                         both=1, neither=136, higher=1, lower=2, tied=137))
+        self.assertAlmostEqual(r["differences"][0], -100/140)
+        with self.assertRaises(ValueError):
+            compare([a], [dict(b, seed=43)], [42])
+        with self.assertRaises(ValueError):
+            compare([a], [dict(b, native_thinking=False)], [42])
+
     def test_pair_by_seed(self):
         r = compare(self.a, self.b, self.seeds)
         self.assertEqual(r["differences"], [-5, -10, -15])
@@ -50,6 +64,11 @@ class PairedTest(unittest.TestCase):
                         unshared=dict(tasks=list(range(1,500)), metrics=other))
         left = [make(s, .5) for s in self.seeds]
         right = [make(s, .25) for s in reversed(self.seeds)]
+        one = shopping([left[0]], [right[-1]], [1])
+        self.assertEqual(one["tasks"]["full"]["higher"], 1)
+        self.assertEqual(one["tasks"]["full"]["both"], 499)
+        self.assertNotIn("paired", one["metrics"]["full_score"])
+        self.assertAlmostEqual(one["metrics"]["full_score"]["differences"][0], .05)
         result = shopping(left, right, self.seeds)["metrics"]
         self.assertAlmostEqual(result["full_score"]["paired"]["mean"], .05)
         self.assertEqual(result["full_success"]["differences"], [0.]*3)

@@ -15,9 +15,22 @@ def summarize(values):
     return dict(mean=avg, sd=sd, ci95=[avg-half, avg+half])
 
 
+def task_pairs(pairs):
+    """Descriptive paired counts for a single fixed seed, with no seed CI."""
+    pairs = list(pairs)
+    if not pairs:
+        raise ValueError("empty task set")
+    return dict(n=len(pairs), left_only=sum(x == 1 and y != 1 for x, y in pairs),
+                right_only=sum(x != 1 and y == 1 for x, y in pairs),
+                both=sum(x == y == 1 for x, y in pairs),
+                neither=sum(x != 1 and y != 1 for x, y in pairs),
+                higher=sum(x > y for x, y in pairs), lower=sum(x < y for x, y in pairs),
+                tied=sum(x == y for x, y in pairs))
+
+
 def compare(left, right, seeds):
     expected = set(seeds)
-    if len(expected) != len(seeds) or len(expected) not in (3, 5):
+    if len(expected) != len(seeds) or len(expected) not in (1, 3, 5):
         raise ValueError("invalid seed plan")
     protocol = None
     arms = []
@@ -49,6 +62,11 @@ def compare(left, right, seeds):
             raise ValueError("missing seeds")
         arms.append([scores[s] for s in seeds])
     a, b = arms
+    if len(seeds) == 1:
+        x, y = left[0]["outcomes"], right[0]["outcomes"]
+        return dict(split=protocol[0], react=protocol[1], native_thinking=protocol[3],
+                    seeds=seeds, scope="single_seed", world=protocol[4],
+                    tasks=task_pairs((x[k], y[k]) for k in x), **contrast(a, b))
     diff = [x-y for x, y in zip(a, b)]
     return dict(split=protocol[0], react=protocol[1], native_thinking=protocol[3], seeds=seeds,
                 left=a, right=b, differences=diff, left_summary=summarize(a),
@@ -57,13 +75,15 @@ def compare(left, right, seeds):
 
 def contrast(a, b):
     differences = [x-y for x, y in zip(a, b)]
+    if len(a) == len(b) == 1:
+        return dict(left=a, right=b, differences=differences)
     return dict(left=a, right=b, differences=differences, left_summary=summarize(a),
                 right_summary=summarize(b), paired=summarize(differences))
 
 
 def shopping(left, right, seeds):
     """Compute differences across paired seeds, never treating tasks as seeds."""
-    if len(set(seeds)) != len(seeds) or len(seeds) not in (3, 5):
+    if len(set(seeds)) != len(seeds) or len(seeds) not in (1, 3, 5):
         raise ValueError("seed plan")
     protocol = None
     arms = []
@@ -102,7 +122,14 @@ def shopping(left, right, seeds):
         if set(records) != set(seeds):
             raise ValueError("missing seeds")
         arms.append(records)
-    return dict(seeds=seeds, inventory=protocol[0], world=protocol[1],
+    extra = {}
+    if len(seeds) == 1:
+        a, b = left[0]["task_scores"], right[0]["task_scores"]
+        extra = dict(scope="single_seed", tasks={
+            name: task_pairs((a[i], b[i]) for i in ids)
+            for name, ids in (("full", range(500)), ("shared", shared), ("unshared", other))
+            if ids})
+    return dict(seeds=seeds, inventory=protocol[0], world=protocol[1], **extra,
                 metrics={k: contrast(*[[arm[s][k] for s in seeds] for arm in arms])
                          for k in arms[0][seeds[0]]})
 
