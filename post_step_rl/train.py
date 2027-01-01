@@ -180,7 +180,7 @@ def main():
     policy = Recorder(tok, actor, reference, optimizer, react=args.react,
                       max_prompt=4096 if args.webshop else 2048,
                       no_native_thinking=args.no_native_thinking, reuse_scores=args.mode == "immediate")
-    if args.webshop:
+    if args.webshop or args.reference_device != 0:
         from .policy import checkpoint_decoder
         checkpoint_decoder(actor)
     first = resume(policy, table, args.resume, protocol) if args.resume else 0
