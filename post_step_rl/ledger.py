@@ -199,6 +199,40 @@ def repeat_credit(rows, final, previous=None):
     return dict(totals=totals, by_kind=by_kind)
 
 
+def _protected_counts(rows, counts):
+    """Reconstruct affected draws from visited leaves, counting shared ancestors once."""
+    import torch
+    path, visited = [], set()
+    for row in rows:
+        yield row
+        kind = row["event"]
+        if kind == "group":
+            del path[len(row["prefix"]):]
+            path.append((row["group"], row.get("learning_rewards", row["rewards"])))
+        elif kind == "outcome" and row["won"]:
+            for (group, rewards), draw in zip(path, row["draws"]):
+                if len(set(rewards)) > 1:
+                    visited.add((group, draw, tuple(rewards)))
+        elif kind == "boundary":
+            changed, groups = 0, set()
+            for group, draw, rewards in visited:
+                r = torch.tensor(rewards, dtype=torch.float64, device="cpu")
+                centered = r - r[0]
+                adv = ((centered - centered.mean()) / (centered.std(unbiased=False) + 1e-8)).float()
+                if adv[draw] < 0:
+                    changed += 1
+                    groups.add(group)
+            stats = row["stats"]
+            require(len({g for g, _, _ in visited}) == stats["groups"] - stats["skipped"],
+                    "protected group coverage")
+            counts["winning_draws"] += len(visited)
+            counts["affected_draws"] += changed
+            counts["affected_groups"] += len(groups)
+            counts["affected_updates"] += int(changed > 0)
+            visited.clear()
+            path.clear()
+
+
 def coverage(rows, final, previous=None):
     """Audit a checkpoint prefix, counting episodes separately from DFS leaves."""
     report = dict(episodes=0, updated=0, sampled=0, with_outcomes=0, solved=0,
@@ -232,7 +266,12 @@ def coverage(rows, final, previous=None):
             if row["episode"] + 1 == final["index"]:
                 break
 
-    totals = audit(observe(), final, previous)
+    stream = observe()
+    if final["protocol"].get("protect_winners"):
+        report["protection"] = dict(winning_draws=0, affected_draws=0, affected_groups=0,
+                                    affected_updates=0)
+        stream = _protected_counts(stream, report["protection"])
+    totals = audit(stream, final, previous)
     return dict(report, totals=totals)
 
 
