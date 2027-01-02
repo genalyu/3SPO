@@ -460,6 +460,9 @@ def first_difference(left, right):
                 result["event_index"] = index
                 return result
         if a["event"] == "group":
+            if a.get("learning_rewards", a["rewards"]) != b.get("learning_rewards", b["rewards"]):
+                result.update(difference="learning_rewards", event_index=index)
+                return result
             for k in ("behavior_lp", "reference_lp"):
                 if result["first_numeric"] is None and a[k] != b[k]:
                     require(len(a[k]) == len(b[k]), "token score shape")
@@ -493,3 +496,36 @@ def duplicate_replay_budget(rows):
                     counts["duplicate_replays"] += depth
             seen[action] = result
     return counts
+
+
+def protection_prefix(control, variant):
+    """Compare audited runs through the batch that first clips a winning draw.
+
+    Inputs must have passed coverage and the winning_path vs protect_winners
+    protocol check. Later differences are not evidence of pre-update drift.
+    """
+    counts = dict(winning_draws=0, affected_draws=0, affected_groups=0, affected_updates=0)
+    state = dict(first_affected_episode=None, first_affected_version=None)
+
+    def through_effect():
+        # _protected_counts consumes a boundary when resumed after its yield.
+        last = None
+        for row in _protected_counts(variant, counts):
+            if counts["affected_updates"]:
+                break
+            if row["event"] == "boundary":
+                last = row
+            yield row
+        if counts["affected_updates"]:
+            state.update(first_affected_episode=last["episode"], first_affected_version=last["version"])
+
+    def bounded_control():
+        for row in control:
+            if state["first_affected_episode"] is not None:
+                break
+            yield row
+
+    # zip_longest advances the variant first, including on final exhaustion.
+    match = first_difference(through_effect(), bounded_control())
+    state.update(comparison=match, matched=match["difference"] is None and match["first_numeric"] is None)
+    return state

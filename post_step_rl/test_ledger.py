@@ -202,3 +202,27 @@ class LedgerTest(unittest.TestCase):
         self.assertEqual(first_difference([a],[dict(a,rewards=[1])])["difference"],"rewards")
         self.assertEqual(first_difference([a],[])["difference"],"right_ended")
         self.assertIsNone(first_difference([a],[b])["difference"])
+
+    def test_protection_prefix(self):
+        from .ledger import protection_prefix
+        a = dict(event="group", task="t", episode=0, group=0, behavior=0, prefix=[],
+                 prompt="q", prompt_length=1, cardinality=2, response_ids=[1,2], lengths=[1,1],
+                 actions=["x","y"], observations=["a","b"], terminal=[True,True], won=[1,0],
+                 rewards=[1,0], learning_rewards=[0,1], order=[0,1], after=0,
+                 behavior_lp=[-2.,-2.], reference_lp=[-1.,-1.])
+        win = dict(event="outcome", episode=0, task="t", actions=["x"], won=1)
+        end = dict(event="boundary", episode=0, task="t", stats=dict(groups=1,skipped=0),
+                   version=1,pending=0,frontier=0)
+        control = [a,win,end]
+        variant = [a,dict(win,draws=[0]),end]
+        for suffix in ([], [dict(a,episode=1)]):
+            result = protection_prefix(control+suffix, variant)
+            self.assertTrue(result["matched"])
+            self.assertEqual(result["first_affected_episode"], 0)
+        for field, value in (("behavior_lp",[-3.,-2.]),("learning_rewards",[1,0]),
+                             ("response_ids",[1,3])):
+            self.assertFalse(protection_prefix([dict(a,**{field:value}),win,end],variant)["matched"])
+        no_change = dict(a,learning_rewards=[1,0])
+        result = protection_prefix([no_change,win,end],[no_change,*variant[1:]])
+        self.assertTrue(result["matched"])
+        self.assertIsNone(result["first_affected_episode"])
