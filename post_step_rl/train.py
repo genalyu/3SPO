@@ -49,6 +49,8 @@ def get_args():
                    help="withhold batch update when no completed path succeeded")
     p.add_argument("--cap-repeat", action="store_true",
                    help="Cap nonterminal immediate repetitions at alternative mean during learning")
+    p.add_argument("--menu-floor", action="store_true",
+                   help="use parent menu membership for the WebShop invalid reward floor")
     p.add_argument("--floor-invalid", action="store_true",
                    help="Give invalid draws the group minimum for policy updates only")
     p.add_argument("--unique-branches", action="store_true",
@@ -70,6 +72,8 @@ def get_args():
     args = p.parse_args()
     if any(i <= 0 or i > args.episodes for i in args.save_at):
         p.error("checkpoint index outside schedule")
+    if args.menu_floor and not (args.webshop and args.floor_invalid):
+        p.error("menu-floor needs webshop and floor-invalid")
     if args.protect_winners and not args.winning_path:
         p.error("protect-winners needs winning-path")
     if args.winning_path and not args.require_win:
@@ -179,6 +183,8 @@ def main():
         protocol.pop("require_win", None)
     if not args.cap_repeat:
         protocol.pop("cap_repeat", None)
+    if not args.menu_floor:
+        protocol.pop("menu_floor", None)
     if not args.floor_invalid:
         protocol.pop("floor_invalid", None)
     if not args.guard_closed:
@@ -280,7 +286,7 @@ def main():
                     max_outcomes=args.leaf_cap, mode=args.mode, backtrack=not args.no_backtrack,
                     adaptive=not args.uniform, react=args.react,
                     task_key=key if args.task_statistics else None, unique_branches=args.unique_branches,
-                    floor_invalid=args.floor_invalid, cap_repeat=args.cap_repeat, require_win=args.require_win,
+                    floor_invalid=args.floor_invalid, menu_floor=args.menu_floor, cap_repeat=args.cap_repeat, require_win=args.require_win,
                     winning_path=args.winning_path, protect_winners=args.protect_winners)
                 if observed.summary["observed_closed"] != stats["pruned"]:
                     raise ValueError("gate accounting mismatch")

@@ -92,7 +92,7 @@ def replay_episode(game, task, table, rows, decode, protocol, version=0, *, prob
                 continue
             require(row[key] == (list(value) if isinstance(value, tuple) else value), key)
         if row["event"] == "group":
-            flags = row.get("valid", [a != "invalid action" for a in row["actions"]])
+            flags = row["menu_valid"] if protocol.get("menu_floor") else row.get("valid", [a != "invalid action" for a in row["actions"]])
             valid = [a for a, ok in zip(row["actions"], flags) if ok]
             counter["invalid"] += len(row["actions"]) - len(valid)
             counter["duplicates"] += len(valid) - len(set(valid))
@@ -117,6 +117,7 @@ def replay_episode(game, task, table, rows, decode, protocol, version=0, *, prob
         winning_path=protocol.get("winning_path", False),
         require_win=protocol.get("require_win", False),
         cap_repeat=protocol.get("cap_repeat", False),
+        menu_floor=protocol.get("menu_floor", False),
         floor_invalid=protocol.get("floor_invalid", False),
         unique_branches=protocol.get("unique_branches", False),
         react=protocol["react"], task_key=table.task if protocol.get("task_statistics") else None)

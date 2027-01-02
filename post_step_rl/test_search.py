@@ -38,6 +38,44 @@ class Policy:
 
 
 class TestSearch(unittest.TestCase):
+    def test_menu_floor_parent_snapshot(self):
+        class Shop(Game):
+            def reset(self, task):
+                self.available = dict(has_search_bar=True, clickables=["Blue"])
+                return super().reset(task)
+
+            def question(self, *args):
+                return "shop"
+
+            def parse(self, text):
+                return text, False
+
+            def step(self, action):
+                self.available["clickables"].clear()
+                self.available["has_search_bar"] = False
+                return action, 0, True, dict(task_score=0., terminal=True)
+
+        class Draws(Policy):
+            def sample(self, q, n):
+                return SimpleNamespace(version=0, texts=("click[red]", "click[blue]", "search[x]"))
+
+        class Scores(Table):
+            def rewards(self, states, children):
+                return [3., 2., 1.]
+
+        for use_menu in (False, True):
+            rows = []
+            search(Shop(), "x", Scores(g=3), Draws(), rows.append, max_groups=1,
+                   adaptive=False, floor_invalid=True, menu_floor=use_menu)
+            group = rows[0]
+            self.assertEqual(group["order"], [0, 1, 2])
+            self.assertEqual(group["valid"], [False]*3)
+            self.assertEqual(tuple(group["learning_rewards"]), (1., 2., 1.) if use_menu else (1.,)*3)
+            if use_menu:
+                self.assertEqual(group["menu_valid"], [False, True, True])
+            else:
+                self.assertNotIn("menu_valid", group)
+
     def test_shop_replay_probe(self):
         from collections import Counter
         class Shop(Game):

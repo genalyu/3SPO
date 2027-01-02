@@ -38,7 +38,7 @@ class Branch:
 def search(game, task, table, policy, log, *, max_groups, mode="immediate",
            backtrack=True, adaptive=True, max_outcomes=None, react=False, task_key=None, unique_branches=False,
            floor_invalid=False, cap_repeat=False, replay_probe=None, require_win=False, winning_path=False,
-           protect_winners=False):
+           protect_winners=False, menu_floor=False):
     """Run a search up to a hard resource cutoff, counting only completed leaves.
 
     policy.sample returns an immutable group with texts and a version.
@@ -51,6 +51,10 @@ def search(game, task, table, policy, log, *, max_groups, mode="immediate",
         raise ValueError("Invalid schedule")
     if max_outcomes is not None and max_outcomes <= 0:
         raise ValueError("Nonpositive outcome budget")
+    if menu_floor:
+        if not floor_invalid or not hasattr(game, "question"):
+            raise ValueError("menu_floor requires WebShop and floor_invalid")
+        from .grpo import offered
     if protect_winners and not winning_path:
         raise ValueError("protect_winners needs winning_path")
     if winning_path and not require_win:
@@ -109,6 +113,11 @@ def search(game, task, table, policy, log, *, max_groups, mode="immediate",
         question = (game.question(history, node.states[-1]) if shopping else
                     prompt(node.states[0], history, node.states[-1], choices, react=react))
         details = dict(valid=[], scores=[], ended=[]) if shopping else {}
+        if menu_floor:
+            # All siblings share the parent menu, including cached replay hits.
+            menu = dict(has_search_bar=game.available["has_search_bar"],
+                        clickables=tuple(game.available["clickables"]))
+            details["menu_valid"] = []
         samples = policy.sample(question, n)
         if samples.version != policy.version or len(samples.texts) != n:
             raise RuntimeError("Stale or incomplete group")
@@ -128,6 +137,8 @@ def search(game, task, table, policy, log, *, max_groups, mode="immediate",
             if shopping:
                 action, valid = game.parse(text)
                 details["valid"].append(valid)
+                if menu_floor:
+                    details["menu_valid"].append(offered(action, menu))
             else:
                 action = parse(text, choices) or "invalid action"
             hit = replay_probe is not None and action in cache
@@ -158,7 +169,7 @@ def search(game, task, table, policy, log, *, max_groups, mode="immediate",
         # Keep the original DFS scores. Only change the learning signal.
         targets = rewards
         if floor_invalid:
-            valid = details["valid"] if shopping else [b.actions[-1] != "invalid action" for b in children]
+            valid = details["menu_valid" if menu_floor else "valid"] if shopping else [b.actions[-1] != "invalid action" for b in children]
             floor = min(rewards)
             targets = tuple(r if ok else floor for r, ok in zip(rewards, valid))
             details["learning_rewards"] = targets

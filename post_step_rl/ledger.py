@@ -37,6 +37,9 @@ def audit(rows, final, previous=None):
         require(canonical_protocol(previous["protocol"]) == canonical_protocol(protocol), "protocol changed")
     initial = previous or dict(index=0, tokens=0, version=0)
     episode, tokens, version = (initial[k] for k in ("index", "tokens", "version"))
+    menu_floor = protocol.get("menu_floor", False)
+    require(not menu_floor or (protocol.get("webshop") and protocol.get("floor_invalid")),
+            "menu floor protocol")
     gated = protocol.get("winning_path", False)
     protected = protocol.get("protect_winners", False)
     require(not protected or gated, "winner protection protocol")
@@ -93,7 +96,7 @@ def audit(rows, final, previous=None):
                 require("expanded" not in row, "unexpected branch filter")
             targets = row["rewards"]
             if protocol.get("floor_invalid"):
-                flags = (row["valid"] if protocol.get("webshop") else
+                flags = (row["menu_valid" if menu_floor else "valid"] if protocol.get("webshop") else
                          [a != "invalid action" for a in row["actions"]])
                 require(len(flags) == n and all(type(x) is bool for x in flags), "action validity")
                 floor = min(targets)
