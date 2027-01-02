@@ -14,6 +14,15 @@ class PairedTest(unittest.TestCase):
         self.a = [report(s, 14*s) for s in self.seeds]
         self.b = [report(s, 21*s) for s in reversed(self.seeds)]
 
+    def test_exact(self):
+        from .paired import exact_mcnemar
+        self.assertEqual(exact_mcnemar(0, 0), 1.)
+        self.assertEqual(exact_mcnemar(0, 6), .03125)
+        self.assertAlmostEqual(exact_mcnemar(15, 6), .0783538818359375)
+        self.assertEqual(exact_mcnemar(6, 15), exact_mcnemar(15, 6))
+        with self.assertRaises(ValueError):
+            exact_mcnemar(-1, 3)
+
     def test_one_seed(self):
         a, b = report(42, 2), report(42, 3)
         a["outcomes"]["0"], a["outcomes"]["9"] = False, True
@@ -122,6 +131,17 @@ class PairedTest(unittest.TestCase):
         pair = search_pair(control, treatment, "learning_rate")
         self.assertEqual(pair["training"]["variant"]["groups"], 39)
         self.assertEqual(pair["training"]["control"]["groups"], 18)
+        prior = control
+        for change in ("require_win", "winning_path", "protect_winners"):
+            new = dict(base, protocol=dict(prior[0]["protocol"], **{change: True}))
+            arm = new, budget, tasks, reports
+            out = search_pair(prior, arm, change)
+            self.assertEqual(out["pairs"]["valid_seen"]["mcnemar_p_unadjusted"], 1.)
+            if change != "require_win":
+                bad = dict(base, protocol=dict(base["protocol"], **{change: True}))
+                with self.assertRaises(ValueError):
+                    search_pair(control, (bad, budget, tasks, reports), change)
+            prior = arm
         for invalid in (control, (changed, other, tasks[::-1], reports),
                         (dict(changed, tokens=401), other, tasks, reports),
                         (dict(changed, protocol=dict(changed["protocol"], floor_invalid=True)),

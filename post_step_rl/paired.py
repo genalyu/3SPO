@@ -241,13 +241,30 @@ def shop_checkpoints(baseline_dir, trained_dir):
                 print("cell", size, step, k, cell["n"], round(cell["delta"], 5), flush=True)
 
 
+def exact_mcnemar(left_only, right_only):
+    """Two-sided unadjusted exact test of paired binary outcomes at a fixed seed."""
+    if any(type(x) is not int or x < 0 for x in (left_only, right_only)):
+        raise ValueError("invalid discordant counts")
+    n = left_only + right_only
+    tail = sum(math.comb(n, i) for i in range(min(left_only, right_only) + 1))
+    return min(1., 2 * tail / (1 << n))
+
+
 def search_pair(control, variant, change):
     """Report actual costs for one intervention on identical ordered training tasks."""
     allowed = {"learning_rate", "floor_invalid", "guard_closed", "task_statistics"}
+    gates = ("require_win", "winning_path", "protect_winners")
+    allowed.update(gates)
     if change not in allowed:
         raise ValueError("unrecognized intervention")
     base = control[0]["protocol"]
     modified = variant[0]["protocol"]
+    if change in gates:
+        index = gates.index(change)
+        if (base.get("mode") != "batch" or modified.get(change) is not True or
+                any(base.get(k) is not True for k in gates[:index]) or
+                any(base.get(k) for k in gates[index:])):
+            raise ValueError("invalid gate sequence")
     if (change not in modified or modified[change] == base.get(change, False)
             or modified != dict(base, **{change: modified[change]})):
         raise ValueError("expected one intervention")
@@ -277,6 +294,9 @@ def search_pair(control, variant, change):
                 raise ValueError("incompatible evaluation")
     for split in ("valid_seen", "valid_unseen"):
         result["pairs"][split] = compare([variant[3][split]], [control[3][split]], [seed])
+        counts = result["pairs"][split]["tasks"]
+        result["pairs"][split]["mcnemar_p_unadjusted"] = exact_mcnemar(
+            counts["left_only"], counts["right_only"])
     return result
 
 
