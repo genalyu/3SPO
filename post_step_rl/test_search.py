@@ -183,6 +183,28 @@ class TestSearch(unittest.TestCase):
         self.assertEqual(stats["wins"], 1)
         self.assertEqual(p.indices, [0, 2])
 
+    def test_protect_exact_winning_draw(self):
+        class Duplicate(Policy):
+            def sample(self, q, n):
+                sample = super().sample(q, n)
+                sample.texts = (sample.texts[1],)*2
+                return sample
+
+            def learn_batch(self, groups):
+                self.items = list(groups)
+                super().learn_batch(groups)
+
+        class Scores(Table):
+            def rewards(self, states, children):
+                return [0., 1.]
+
+        rows, p = [], Duplicate()
+        search(Game(), "x", Scores(g=2), p, rows.append, max_groups=3, max_outcomes=1,
+               mode="batch", adaptive=False, require_win=True, winning_path=True, protect_winners=True)
+        self.assertEqual(rows[-1]["draws"], [1, 1])
+        self.assertEqual([item[2] for item in p.items], [(False, True)]*2)
+        self.assertEqual([item[1] for item in p.items], [(0., 1.)]*2)
+
     def test_winning_path(self):
         with self.assertRaises(ValueError):
             search(Game(), "x", Table(g=2), Policy(), print, max_groups=3, winning_path=True)

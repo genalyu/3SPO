@@ -3,7 +3,7 @@
 import torch
 
 
-def group_loss(logp, behavior, reference, mask, rewards, clip=.2, beta=.01):
+def group_loss(logp, behavior, reference, mask, rewards, clip=.2, beta=.01, *, protect=None):
     """Inputs are [candidate, token] log probabilities and a boolean action mask.
 
     Behavior probabilities must come from sampling. Reference is the frozen
@@ -22,6 +22,12 @@ def group_loss(logp, behavior, reference, mask, rewards, clip=.2, beta=.01):
         raise ValueError("empty action")
     centered = r - r[0]
     advantage = ((centered - centered.mean()) / (centered.std(unbiased=False) + 1e-8)).float()
+    if protect is not None:
+        keep = torch.as_tensor(protect, device=logp.device)
+        if keep.shape != advantage.shape or keep.dtype != torch.bool:
+            raise ValueError("expected one boolean per candidate")
+        # Only the surrogate changes. Keep the original normalization and KL.
+        advantage = torch.where(keep, advantage.clamp_min(0.), advantage)
     delta = (logp.float() - behavior.detach().float()).masked_fill(~mask, 0.)
     ratio = delta.exp()
     surrogate = torch.minimum(

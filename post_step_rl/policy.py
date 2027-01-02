@@ -147,7 +147,7 @@ class Policy:
             self.tokens += p + n
         return result
 
-    def _loss(self, group, rewards):
+    def _loss(self, group, rewards, protect=None):
         device = self.actor.device
         cached, self._cached = self._cached, None
         if cached is not None and cached[0] is group and group.version == self.version:
@@ -155,7 +155,7 @@ class Policy:
         else:
             lp = score_rows(self.actor, group.ids.to(device), group.mask, recompute=True)
         loss = group_loss(lp, group.behavior.to(device), group.reference.to(device),
-                          group.mask.to(device), rewards)
+                          group.mask.to(device), rewards, protect=protect)
         if loss is None:
             raise ValueError("Unexpected skipped group")
         return loss
@@ -168,8 +168,8 @@ class Policy:
         if not groups:
             raise ValueError("empty update")
         self.opt.zero_grad(set_to_none=True)
-        for group, rewards in groups:
-            (self._loss(group, rewards) / len(groups)).backward()
+        for item in groups:
+            (self._loss(*item) / len(groups)).backward()
         finish(self.opt)
         self.opt.zero_grad(set_to_none=True)
         self.version += 1

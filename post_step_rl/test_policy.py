@@ -17,6 +17,23 @@ class Tiny(torch.nn.Module):
 
 
 class TestPolicy(unittest.TestCase):
+    def test_winner_surrogate_only(self):
+        from .update import group_loss
+        def grad(mask, beta=0.):
+            lp = torch.zeros(4, 1, requires_grad=True)
+            loss = group_loss(lp, lp.detach(), torch.ones_like(lp), torch.ones_like(lp, dtype=torch.bool),
+                              [0., 0., 1., 2.], beta=beta, protect=mask)
+            return torch.autograd.grad(loss, lp)[0].flatten()
+        original = grad(None)
+        keep = [True, False, False, True]
+        changed = grad(keep)
+        self.assertGreater(original[0], 0.)
+        self.assertEqual(changed[0], 0.)
+        torch.testing.assert_close(original[1:], changed[1:])
+        torch.testing.assert_close(grad(keep, .1)-changed, grad(None, .1)-original)
+        with self.assertRaises(ValueError):
+            grad([True])
+
     def test_nested_decoder_checkpoint(self):
         from .policy import checkpoint_decoder
 

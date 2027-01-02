@@ -38,6 +38,8 @@ def audit(rows, final, previous=None):
     initial = previous or dict(index=0, tokens=0, version=0)
     episode, tokens, version = (initial[k] for k in ("index", "tokens", "version"))
     gated = protocol.get("winning_path", False)
+    protected = protocol.get("protect_winners", False)
+    require(not protected or gated, "winner protection protocol")
     require(not gated or (protocol.get("require_win") and protocol["mode"] == "batch"
                           and not protocol.get("webshop")), "path protocol")
     immediate = protocol["mode"] == "immediate"
@@ -121,6 +123,11 @@ def audit(rows, final, previous=None):
             counts["generation"] += m
             tokens += prompt + m
         elif kind == "outcome":
+            if protected:
+                indices = row["draws"]
+                require(len(indices) == len(path) and all(
+                    type(i) is int and 0 <= i < len(node[1]) and node[1][i] == a
+                    for i, node, a in zip(indices, path, row["actions"])), "winning draw")
             counts["outcomes"] += 1
             counts["wins"] += row["won"]
             if gated and row["won"]:

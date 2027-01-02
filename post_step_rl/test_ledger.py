@@ -39,6 +39,15 @@ class LedgerTest(unittest.TestCase):
                                  won=int(i==2 and a=="b")))
         rows.append(dict(common, event="boundary", stats=stats, tokens=12, version=1, pending=0, frontier=0))
         self.assertEqual(audit(rows, final)["skipped"], 1)
+        final["protocol"]["protect_winners"] = True
+        for row in rows:
+            if row["event"] == "outcome":
+                row["draws"] = [1 if row["tokens"] == 8 else 0, int(row["actions"][1] == "b")]
+        self.assertEqual(audit(rows, final)["skipped"], 1)
+        rows[2]["draws"][1] = 0
+        with self.assertRaisesRegex(ValueError, "winning draw"):
+            audit(rows, final)
+        rows[2]["draws"][1] = 1
         stats["skipped"] = 0
         with self.assertRaisesRegex(ValueError, "skipped"):
             audit(rows, final)
