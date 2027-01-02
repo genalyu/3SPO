@@ -1,5 +1,7 @@
 """Replay trajectory baselines from response tokens and compare task identity."""
 import argparse
+import re
+from collections import Counter
 import json
 from pathlib import Path
 
@@ -10,9 +12,20 @@ from .trajectory_audit import audit
 from .train import schedule
 
 
+def offered(action, available):
+    """Check the displayed menu, independently of markup and transition success."""
+    match = re.fullmatch(r"(search|click)\[(.+)\]", action)
+    if not match or not match[2].strip():
+        return False
+    if match[1] == "search":
+        return bool(available["has_search_bar"])
+    return match[2].lower() in {item.lower() for item in available["clickables"]}
+
+
 def replay(rows, game, tasks, protocol, count, decode):
     summaries = []
     for episode, key in schedule(tasks, protocol["seed"], count):
+        menu = Counter()
         lengths, outcomes = [], []
         for i in range(8):
             initial = obs = game.reset(tasks[key])
@@ -28,6 +41,9 @@ def replay(rows, game, tasks, protocol, count, decode):
                 if "win_reward" in protocol:
                     require(row["format_valid"] == valid, "format penalty")
                 require(action == row["action"], "parsed action")
+                if protocol.get("webshop"):
+                    listed = offered(action, game.available)
+                    menu[f"format_{int(valid)}_offered_{int(listed)}"] += 1
                 history.append((obs, action))
                 obs, won, done, info = game.step(action)
                 if protocol.get("webshop"):
@@ -41,6 +57,10 @@ def replay(rows, game, tasks, protocol, count, decode):
         update = next(rows)
         require(update["event"] == "update" and update["outcomes"] == outcomes, "reward")
         summaries.append(dict(task=key, lengths=lengths, outcomes=outcomes))
+        if protocol.get("webshop"):
+            require(sum(menu.values()) == sum(lengths), "menu coverage")
+            summaries[-1]["menu"] = dict(menu)
+            print("menu", episode, dict(menu), flush=True)
         print("verified", episode, sum(lengths), sum(outcomes), flush=True)
     require(next(rows, None) is None, "extra rows")
     return summaries
