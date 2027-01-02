@@ -1,6 +1,6 @@
 """Budgeted depth-first interaction with explicit behavior-policy versions."""
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from .core import restore
 from .evaluate import parse, prompt
@@ -32,11 +32,12 @@ class Branch:
     actions: tuple = ()
     won: int = 0
     done: bool = False
+    ancestors: tuple = field(default=(), compare=False)
 
 
 def search(game, task, table, policy, log, *, max_groups, mode="immediate",
            backtrack=True, adaptive=True, max_outcomes=None, react=False, task_key=None, unique_branches=False,
-           floor_invalid=False, cap_repeat=False, replay_probe=None, require_win=False):
+           floor_invalid=False, cap_repeat=False, replay_probe=None, require_win=False, winning_path=False):
     """Run a search up to a hard resource cutoff, counting only completed leaves.
 
     policy.sample returns an immutable group with texts and a version.
@@ -49,12 +50,15 @@ def search(game, task, table, policy, log, *, max_groups, mode="immediate",
         raise ValueError("Invalid schedule")
     if max_outcomes is not None and max_outcomes <= 0:
         raise ValueError("Nonpositive outcome budget")
+    if winning_path and not require_win:
+        raise ValueError("winning_path needs require_win")
     if require_win and mode != "batch":
         raise ValueError("require_win needs batch mode")
     if task_key is not None:
         table = TaskTable(table, task_key)
     stack = [Branch((game.reset(task),))]
     pending = []
+    candidates, successful = [], set()
     stats = dict(groups=0, interactions=0, replays=0, outcomes=0, wins=0,
                  updates=0, skipped=0, pruned=0)
 
@@ -76,6 +80,8 @@ def search(game, task, table, policy, log, *, max_groups, mode="immediate",
             table.record(node.states, node.won)
             stats["outcomes"] += 1
             stats["wins"] += node.won
+            if winning_path and node.won:
+                successful.update(node.ancestors)
             log(dict(event="outcome", actions=node.actions, won=node.won))
             continue
         started = time.perf_counter()
@@ -138,7 +144,8 @@ def search(game, task, table, policy, log, *, max_groups, mode="immediate",
             if shopping:
                 details["scores"].append(info["task_score"])
                 details["ended"].append(info["terminal"])
-            children.append(Branch(node.states + (obs,), node.actions + (action,), won, done))
+            children.append(Branch(node.states + (obs,), node.actions + (action,), won, done,
+                                   node.ancestors + (stats["groups"],) if winning_path else ()))
             stats["interactions"] += 1
         rewards = tuple(table.rewards(node.states, [(b.states[-1], b.won) for b in children]))
         # Keep the original DFS scores. Only change the learning signal.
@@ -172,6 +179,8 @@ def search(game, task, table, policy, log, *, max_groups, mode="immediate",
                 raise
         else:
             pending.append((samples, targets))
+            if winning_path:
+                candidates.append(stats["groups"])
         order = sorted(range(n), key=rewards.__getitem__, reverse=True)
         chosen = order if backtrack else order[:1]
         if unique_branches:
@@ -195,7 +204,11 @@ def search(game, task, table, policy, log, *, max_groups, mode="immediate",
                  terminal=[c.done for c in children], won=[c.won for c in children], **details))
         stats["groups"] += 1
     if not stack:
-        if require_win and not stats["wins"]:
+        if winning_path:
+            # Use actual visited leaves, never unvisited siblings or matching text prefixes.
+            pending = [item for g, item in zip(candidates, pending) if g in successful]
+            stats["skipped"] += len(candidates) - len(pending)
+        elif require_win and not stats["wins"]:
             # Withhold the whole update, preserving visits, search scores and the rollout.
             stats["skipped"] += len(pending)
             pending.clear()

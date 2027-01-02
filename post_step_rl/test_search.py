@@ -160,6 +160,41 @@ class TestSearch(unittest.TestCase):
         self.assertEqual(p.versions, [0, 0])
         self.assertEqual(p.version, 2)
 
+    def test_repeated_history_only_second_visit_wins(self):
+        class Draws(Policy):
+            def sample(self, q, n):
+                sample = super().sample(q, n)
+                sample.index = len(self.versions)-1
+                if sample.index < 2:
+                    sample.texts = (sample.texts[1-sample.index],)*2
+                return sample
+
+            def learn_batch(self, groups):
+                self.indices = [s.index for s, _ in groups]
+                super().learn_batch(groups)
+
+        class Scores(Table):
+            def rewards(self, states, children):
+                return [1, 0]
+
+        p = Draws()
+        stats, _, _ = search(Game(), "x", Scores(g=2), p, lambda e: None,
+            max_groups=3, mode="batch", adaptive=False, require_win=True, winning_path=True)
+        self.assertEqual(stats["wins"], 1)
+        self.assertEqual(p.indices, [0, 2])
+
+    def test_winning_path(self):
+        with self.assertRaises(ValueError):
+            search(Game(), "x", Table(g=2), Policy(), print, max_groups=3, winning_path=True)
+        for limit in (None, 1):
+            p = Policy()
+            stats, _, _ = search(Game(), "x", Table(g=2), p, lambda e: None,
+                max_groups=3, mode="batch", adaptive=False, require_win=True,
+                winning_path=True, max_outcomes=limit)
+            self.assertEqual(stats["wins"], 1)
+            self.assertEqual(p.batch_size, 2)
+            self.assertEqual(stats["skipped"], stats["groups"]-2)
+
     def test_batch_win_gate(self):
         class Loss(Game):
             def step(self, action):

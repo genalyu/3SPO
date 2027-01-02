@@ -19,6 +19,30 @@ class LedgerTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             coverage(rows, dict(parent, index=4), parent)
 
+    def test_repeated_prefix(self):
+        final = dict(index=1, tokens=12, version=1,
+                     protocol=dict(mode="batch", require_win=True, winning_path=True))
+        common = dict(task="x", episode=0)
+        def group(i):
+            return dict(common, event="group", group=i, behavior=0, after=0, tokens=4*(i+1),
+                        lengths=[1,1], prompt_length=1, prefix=["a"] if i else [], rewards=[0,1],
+                        actions=["a","b"] if i else ["a","a"], observations=["a","b"],
+                        terminal=[bool(i)]*2, won=[0,int(i==2)], response_ids=[2,3],
+                        behavior_lp=[-1]*2, reference_lp=[-1]*2)
+        stats = dict(groups=3, interactions=6, replays=4, outcomes=4, wins=1, skipped=1,
+                     updates=1, discarded=0, pruned=0, complete=True, budget_end=False)
+        rows = [group(0)]
+        for i in (1, 2):
+            rows.append(group(i))
+            for a in ("b", "a"):
+                rows.append(dict(common, event="outcome", actions=["a",a], tokens=4*(i+1),
+                                 won=int(i==2 and a=="b")))
+        rows.append(dict(common, event="boundary", stats=stats, tokens=12, version=1, pending=0, frontier=0))
+        self.assertEqual(audit(rows, final)["skipped"], 1)
+        stats["skipped"] = 0
+        with self.assertRaisesRegex(ValueError, "skipped"):
+            audit(rows, final)
+
     def test_schedules(self):
         for mode in ("immediate", "delayed"):
             final = dict(index=1, tokens=9, version=1, protocol=dict(mode=mode, leaf_cap=1))

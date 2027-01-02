@@ -41,6 +41,8 @@ def get_args():
     p.add_argument("--no-backtrack", action="store_true")
     p.add_argument("--penalize-unexecutable", action="store_true",
                    help="use ALFWorld parsing or WebShop menu membership instead of markup for trajectory penalties")
+    p.add_argument("--winning-path", action="store_true",
+                   help="only update decision groups ancestral to a visited win")
     p.add_argument("--require-win", action="store_true",
                    help="withhold batch update when no completed path succeeded")
     p.add_argument("--cap-repeat", action="store_true",
@@ -66,6 +68,8 @@ def get_args():
     args = p.parse_args()
     if any(i <= 0 or i > args.episodes for i in args.save_at):
         p.error("checkpoint index outside schedule")
+    if args.winning_path and not args.require_win:
+        p.error("winning-path needs require-win")
     if args.require_win and (args.mode != "batch" or args.webshop):
         p.error("require-win needs ALFWorld batch mode")
     if args.penalize_unexecutable and args.mode not in ("grpo", "hgpo"):
@@ -163,6 +167,8 @@ def main():
     if not args.branch_workers:
         protocol.pop("branch_workers", None)
     protocol.pop("penalize_unexecutable", None)
+    if not args.winning_path:
+        protocol.pop("winning_path", None)
     if not args.require_win:
         protocol.pop("require_win", None)
     if not args.cap_repeat:
@@ -268,7 +274,8 @@ def main():
                     max_outcomes=args.leaf_cap, mode=args.mode, backtrack=not args.no_backtrack,
                     adaptive=not args.uniform, react=args.react,
                     task_key=key if args.task_statistics else None, unique_branches=args.unique_branches,
-                    floor_invalid=args.floor_invalid, cap_repeat=args.cap_repeat, require_win=args.require_win)
+                    floor_invalid=args.floor_invalid, cap_repeat=args.cap_repeat, require_win=args.require_win,
+                    winning_path=args.winning_path)
                 if observed.summary["observed_closed"] != stats["pruned"]:
                     raise ValueError("gate accounting mismatch")
                 record(dict(event="boundary", stats=stats, pending=len(pending),

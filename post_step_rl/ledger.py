@@ -37,6 +37,9 @@ def audit(rows, final, previous=None):
         require(canonical_protocol(previous["protocol"]) == canonical_protocol(protocol), "protocol changed")
     initial = previous or dict(index=0, tokens=0, version=0)
     episode, tokens, version = (initial[k] for k in ("index", "tokens", "version"))
+    gated = protocol.get("winning_path", False)
+    require(not gated or (protocol.get("require_win") and protocol["mode"] == "batch"
+                          and not protocol.get("webshop")), "path protocol")
     immediate = protocol["mode"] == "immediate"
     require(immediate or protocol["mode"] in ("delayed", "batch"), "schedule")
     totals = dict(prompt=0, generation=0, groups=0, interactions=0, replays=0,
@@ -46,8 +49,14 @@ def audit(rows, final, previous=None):
         if task is None:
             task = row["task"]
             counts = {k: 0 for k in totals}
+            path, selected = [], set()
         require(row["task"] == task and row["episode"] == episode, "episode order")
         kind = row["event"]
+        if gated and kind in ("group", "outcome"):
+            history = row["prefix" if kind == "group" else "actions"]
+            path = path[:len(history)]
+            require(len(path) == len(history) and all(a in node[1] for a, node in zip(history, path)),
+                    "DFS ancestry")
         if kind == "group":
             lengths = row["lengths"]
             if protocol.get("webshop"):
@@ -99,6 +108,8 @@ def audit(rows, final, previous=None):
             else:
                 require("learning_rewards" not in row, "unexpected learning rewards")
             changed = len(set(targets)) > 1
+            if gated:
+                path.append((row["group"], row["actions"], changed))
             counts["updates" if changed else "skipped"] += 1
             version += int(immediate and changed)
             require(row["after"] == version, "update timing")
@@ -112,12 +123,17 @@ def audit(rows, final, previous=None):
         elif kind == "outcome":
             counts["outcomes"] += 1
             counts["wins"] += row["won"]
+            if gated and row["won"]:
+                selected.update(g for g, _, changed in path if changed)
         elif kind == "boundary":
             stats = row["stats"]
             if "episode_gates" in row:
                 check_gates(row["episode_gates"], stats)
             if protocol["mode"] == "batch":
-                if protocol.get("require_win") and not counts["wins"]:
+                if gated:
+                    counts["skipped"] += counts["updates"] - len(selected)
+                    counts["updates"] = len(selected)
+                elif protocol.get("require_win") and not counts["wins"]:
                     counts["skipped"] += counts["updates"]
                     counts["updates"] = 0
                 counts["updates"] = int(counts["updates"] > 0)
