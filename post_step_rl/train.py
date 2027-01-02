@@ -176,6 +176,8 @@ def main():
     if not args.task_statistics:
         protocol.pop("task_statistics", None)
     if args.mode in ("grpo", "hgpo"):
+        if not args.resume or json.loads((args.resume / "complete.json").read_text())["protocol"].get("exact_ties"):
+            protocol["exact_ties"] = True
         protocol.update(win_reward=10., invalid_penalty=.1, validity="executable" if args.penalize_unexecutable else "format")
     if args.mode == "hgpo":
         protocol["hgpo_mode"] = "mean_norm" if args.webshop else "mean_std_norm"
@@ -252,7 +254,8 @@ def main():
                 if args.mode in ("grpo", "hgpo"):
                     from .grpo import train_group
                     wins = train_group(game, tasks[key], policy, record, method=args.mode,
-                                       penalize_unexecutable=args.penalize_unexecutable)
+                                       penalize_unexecutable=args.penalize_unexecutable,
+                                       exact_ties=protocol.get("exact_ties", False))
                     print("trajectory", index+1, policy.version, wins, flush=True)
                     if index+1 in args.save_at or (index+1) % args.save_every == 0 or index+1 == args.episodes:
                         save(policy, table, args.output / f"step-{index+1}", index+1, protocol)

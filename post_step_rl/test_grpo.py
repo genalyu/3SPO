@@ -4,6 +4,18 @@ from .grpo import advantages, token_loss
 
 
 class TestTrajectory(unittest.TestCase):
+    def test_constant_penalties(self):
+        from .hgpo import history_advantages
+        for n in (120, 131, 239, 261):
+            flags = [[True]*(n-1), [True]]
+            scores, adv = advantages([0., 0.], flags)
+            self.assertEqual(adv.count_nonzero(), 0)
+            legacy = advantages([0., 0.], flags, exact_ties=False)[1]
+            torch.testing.assert_close(legacy, (scores-scores.mean())/(scores.std()+1e-6))
+            for mode in ("mean_norm", "mean_std_norm"):
+                _, adv = history_advantages([["x"]*len(f) for f in flags], [0., 0.], flags, mode=mode)
+                self.assertEqual(adv.count_nonzero(), 0)
+
     def test_unequal_lengths(self):
         s, a = advantages([1, 0], [[False], [True, False]])
         values = torch.tensor([1., -.1, 0.])

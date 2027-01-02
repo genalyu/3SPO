@@ -73,8 +73,10 @@ def audit(rows, final, previous=None, n=8):
                     outcomes == row["outcomes"] and list(map(len, paths)) == row["lengths"]
                     and row["generation"] == generated, "incomplete group")
             rewards = [protocol.get("win_reward", 1.) * x for x in outcomes]
-            expected = (advantages(rewards, invalid) if method == "grpo" else
-                        history_advantages(paths, rewards, invalid, mode=mode))
+            exact = protocol.get("exact_ties", False)
+            require(type(exact) is bool, "tie protocol")
+            expected = (advantages(rewards, invalid, exact_ties=exact) if method == "grpo" else
+                        history_advantages(paths, rewards, invalid, mode=mode, exact_ties=exact))
             for k, value in zip(("scores", "advantages"), expected):
                 actual = torch.tensor(row[k], dtype=torch.float32)
                 require(actual.shape == value.shape and torch.allclose(actual, value, atol=1e-6), k)

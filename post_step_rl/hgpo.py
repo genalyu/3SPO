@@ -4,7 +4,7 @@ import torch
 
 
 def history_advantages(anchors, outcomes, invalid, *, penalty=.1, gamma=.95,
-                       history=2, mode="mean_std_norm"):
+                       history=2, mode="mean_std_norm", exact_ties=True):
     if mode not in ("mean_std_norm", "mean_norm") or history < 0:
         raise ValueError("unexpected history options")
     if not (len(anchors) == len(outcomes) == len(invalid) >= 2):
@@ -32,6 +32,8 @@ def history_advantages(anchors, outcomes, invalid, *, penalty=.1, gamma=.95,
         if len(indices) < 2:
             continue
         rewards = scores[indices]
+        if exact_ties and rewards.max() == rewards.min():
+            continue
         a = rewards - rewards.mean()
         if mode == "mean_std_norm":
             a /= rewards.std(unbiased=False) + 1e-6

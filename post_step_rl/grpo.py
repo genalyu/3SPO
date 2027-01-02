@@ -6,13 +6,15 @@ from .policy import score_rows
 from .update import finish
 
 
-def advantages(outcomes, invalid, penalty=.1):
+def advantages(outcomes, invalid, penalty=.1, *, exact_ties=True):
     """Replicate the repository default compute_mean_std_cross_steps=True."""
     if len(outcomes) < 2 or len(outcomes) != len(invalid) or not all(invalid):
         raise ValueError("expected multiple nonempty trajectories")
     scores = torch.cat([torch.full((len(flags),), float(won), dtype=torch.float32)
                         - penalty * torch.tensor(flags, dtype=torch.float32)
                         for won, flags in zip(outcomes, invalid)])
+    if exact_ties and scores.max() == scores.min():
+        return scores, torch.zeros_like(scores)
     return scores, (scores - scores.mean()) / (scores.std() + 1e-6)
 
 
@@ -67,7 +69,7 @@ def collect(games, task, policy):
     return paths
 
 
-def train_group(game, task, policy, log, n=8, penalty=.1, method="grpo", *, penalize_unexecutable=False):
+def train_group(game, task, policy, log, n=8, penalty=.1, method="grpo", *, penalize_unexecutable=False, exact_ties=True):
     if method not in ("grpo", "hgpo"):
         raise ValueError("unknown trajectory method")
     anchors = []
@@ -120,9 +122,9 @@ def train_group(game, task, policy, log, n=8, penalty=.1, method="grpo", *, pena
         from .hgpo import history_advantages
         client = game[0] if isinstance(game, list) else game
         mode = "mean_norm" if hasattr(client, "question") else "mean_std_norm"
-        scores, adv = history_advantages(anchors, rewards, invalid, penalty=penalty, mode=mode)
+        scores, adv = history_advantages(anchors, rewards, invalid, penalty=penalty, mode=mode, exact_ties=exact_ties)
     else:
-        scores, adv = advantages(rewards, invalid, penalty)
+        scores, adv = advantages(rewards, invalid, penalty, exact_ties=exact_ties)
     total = sum(int(s.mask.sum()) for s in samples)
     device = policy.actor.device
     policy.opt.zero_grad(set_to_none=True)
