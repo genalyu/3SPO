@@ -1,25 +1,14 @@
 """Replay trajectory baselines from response tokens and compare task identity."""
 import argparse
-import re
 from collections import Counter
 import json
 from pathlib import Path
 
 from .alfworld import Game, games
-from .grpo import project, question
+from .grpo import project, question, offered
 from .ledger import require
 from .trajectory_audit import audit
 from .train import schedule
-
-
-def offered(action, available):
-    """Check the displayed menu, independently of markup and transition success."""
-    match = re.fullmatch(r"(search|click)\[(.+)\]", action)
-    if not match or not match[2].strip():
-        return False
-    if match[1] == "search":
-        return bool(available["has_search_bar"])
-    return match[2].lower() in {item.lower() for item in available["clickables"]}
 
 
 def replay(rows, game, tasks, protocol, count, decode):
@@ -43,6 +32,8 @@ def replay(rows, game, tasks, protocol, count, decode):
                 require(action == row["action"], "parsed action")
                 if protocol.get("webshop"):
                     listed = offered(action, game.available)
+                    if protocol.get("validity") == "menu":
+                        require(row["menu_valid"] is listed, "menu penalty")
                     menu[f"format_{int(valid)}_offered_{int(listed)}"] += 1
                 history.append((obs, action))
                 obs, won, done, info = game.step(action)

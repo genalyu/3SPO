@@ -13,11 +13,13 @@ def audit(rows, final, previous=None, n=8):
     protocol = final["protocol"]
     shop = protocol.get("webshop", False)
     scaled = "win_reward" in protocol
+    menu = protocol.get("validity") == "menu"
+    require(not menu or (shop and scaled), "menu penalty protocol")
     executable = protocol.get("validity") == "executable"
     require(not executable or (scaled and not shop), "executable penalty protocol")
     if shop or scaled:
         require(protocol.get("win_reward") == 10 and protocol.get("invalid_penalty") == .1
-                and (protocol.get("validity") == "format" or executable), "reward protocol")
+                and (protocol.get("validity") == "format" or executable or menu), "reward protocol")
     method = protocol["mode"]
     mode = protocol.get("hgpo_mode", "mean_std_norm")
     if method == "hgpo":
@@ -47,7 +49,9 @@ def audit(rows, final, previous=None, n=8):
             paths[i].append(row["anchor"])
             if scaled:
                 require(type(row["format_valid"]) is bool, "format")
-            invalid[i].append(not row["format_valid"] if scaled and not executable else row["action"] == "invalid action")
+            if menu:
+                require(type(row["menu_valid"]) is bool, "menu validity")
+            invalid[i].append(not row["menu_valid"] if menu else not row["format_valid"] if scaled and not executable else row["action"] == "invalid action")
             if shop:
                 score = row["task_score"]
                 require(0 <= score <= 1 and (not score or row["terminal"]) and

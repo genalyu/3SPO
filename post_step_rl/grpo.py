@@ -6,6 +6,16 @@ from .policy import score_rows
 from .update import finish
 
 
+def offered(action, available):
+    """Check the displayed menu, independently of markup and transition success."""
+    match = re.fullmatch(r"(search|click)\[(.+)\]", action)
+    if not match or not match[2].strip():
+        return False
+    if match[1] == "search":
+        return bool(available["has_search_bar"])
+    return match[2].lower() in {item.lower() for item in available["clickables"]}
+
+
 def advantages(outcomes, invalid, penalty=.1, *, exact_ties=True):
     """Replicate the repository default compute_mean_std_cross_steps=True."""
     if len(outcomes) < 2 or len(outcomes) != len(invalid) or not all(invalid):
@@ -40,7 +50,7 @@ def project(game, text, choices):
     return parse(text, choices) or "invalid action", valid
 
 
-def collect(games, task, policy):
+def collect(games, task, policy, *, menu=False):
     """Advance each independent game once per batch and retain trajectory order."""
     if len(set(map(id, games))) != len(games):
         raise ValueError("games must be independent")
@@ -59,9 +69,10 @@ def collect(games, task, policy):
         remaining = []
         for i, q, a, sample in zip(active, prompts, choices, batch):
             action, valid = project(games[i], sample.texts[0], a)
+            listed = offered(action, games[i].available) if menu else None
             history[i].append((obs[i], action))
             next_obs, won, done, info = games[i].step(action)
-            paths[i].append((obs[i], q, sample, action, next_obs, won, done, valid, info))
+            paths[i].append((obs[i], q, sample, action, next_obs, won, done, valid, info, listed))
             obs[i] = next_obs
             if not done:
                 remaining.append(i)
@@ -79,10 +90,11 @@ def train_group(game, task, policy, log, n=8, penalty=.1, method="grpo", *, pena
     samples, outcomes, invalid = [], [], []
     counter = policy.tokens
     paths = None
+    menu = penalize_unexecutable and hasattr(game[0] if isinstance(game, list) else game, "question")
     if isinstance(game, list):
         if len(game) != n:
             raise ValueError("wrong environment count")
-        paths = collect(game, task, policy)
+        paths = collect(game, task, policy, menu=menu)
     for trajectory in range(n):
         anchors.append([])
         initial = obs = game.reset(task) if paths is None else paths[trajectory][0][0]
@@ -94,17 +106,19 @@ def train_group(game, task, policy, log, n=8, penalty=.1, method="grpo", *, pena
                 q = question(game, initial, history, obs, choices, react=policy.react)
                 sample = policy.sample(q, 1)
                 action, valid = project(game, sample.texts[0], choices)
+                listed = offered(action, game.available) if menu else None
                 next_obs, won, done, info = game.step(action)
             else:
-                _, q, sample, action, next_obs, won, done, valid, info = paths[trajectory][len(history)]
+                _, q, sample, action, next_obs, won, done, valid, info, listed = paths[trajectory][len(history)]
             if sample.version != start or len(sample.texts) != 1:
                 raise RuntimeError("inconsistent behavior policy")
-            flags.append(action == "invalid action" if penalize_unexecutable else not valid)
+            flags.append(not listed if menu else action == "invalid action" if penalize_unexecutable else not valid)
             history.append((obs, action))
             obs = next_obs
             samples.append(sample)
             counter += sample.ids.shape[1]-sample.mask.shape[1]+int(sample.mask.sum())
             log(dict(event="step", tokens=counter, format_valid=valid,
+                     **({"menu_valid": listed} if menu else {}),
                      **({"task_score": info["task_score"], "terminal": info["terminal"]} if hasattr(game if paths is None else game[trajectory], "question") else {}), trajectory=trajectory, step=len(history), anchor=anchors[-1][-1], prompt=q,
                      action=action, observation=obs, done=done, won=won, behavior=start,
                      prompt_length=sample.ids.shape[1]-sample.mask.shape[1],

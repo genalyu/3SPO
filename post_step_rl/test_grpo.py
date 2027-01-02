@@ -4,6 +4,27 @@ from .grpo import advantages, token_loss
 
 
 class TestTrajectory(unittest.TestCase):
+    def test_menu_before_transition(self):
+        from .grpo import collect, offered
+        from types import SimpleNamespace as NS
+        class Game:
+            state = NS(admissible_commands=[])
+            def reset(self, task):
+                self.available = dict(has_search_bar=False, clickables=["Blue"])
+                return "first"
+            def question(self, *args):
+                return "pick"
+            def parse(self, text):
+                return text, False
+            def step(self, action):
+                self.available = dict(has_search_bar=True, clickables=[])
+                return "end", False, True, {}
+        policy = NS(react=False, sample_many=lambda qs: [NS(texts=[x]) for x in
+                    ("click[blue]", "search[blue]")])
+        paths = collect([Game(), Game()], None, policy, menu=True)
+        self.assertEqual([p[0][-1] for p in paths], [True, False])
+        self.assertFalse(offered("search[ ]", dict(has_search_bar=True)))
+
     def test_constant_penalties(self):
         from .hgpo import history_advantages
         for n in (120, 131, 239, 261):
@@ -138,7 +159,7 @@ class TestTrajectory(unittest.TestCase):
         from .shop_game import ShopGame
         from .test_shop_eval import Session
         from .trajectory_audit import audit
-        for method in ("grpo", "hgpo"):
+        for method, menu in (("grpo", False), ("hgpo", False), ("grpo", True), ("hgpo", True)):
             actor = Tiny()
             p = Policy(None, actor, Tiny(), torch.optim.SGD(actor.parameters(), lr=.1))
             events = []
@@ -149,14 +170,14 @@ class TestTrajectory(unittest.TestCase):
             p.sample = sample
             env = ShopGame(Session(), lambda texts: (["click[buy now]"], [0]),
                            ("{task_description}", "{action_history}"))
-            self.assertEqual(train_group(env, 1, p, events.append, n=2, method=method), 0)
+            self.assertEqual(train_group(env, 1, p, events.append, n=2, method=method, penalize_unexecutable=menu), 0)
             for row in events:
                 row.update(episode=0, task="00001")
                 row.setdefault("tokens", 8)
             manifest = dict(protocol=dict(mode=method, webshop=True, hgpo_mode="mean_norm", win_reward=10.,
-                            invalid_penalty=.1, validity="format"), tokens=8, index=1, version=1)
+                            invalid_penalty=.1, validity="menu" if menu else "format"), tokens=8, index=1, version=1)
             report = audit(events, manifest, n=2)
-            self.assertEqual(report["invalid"], 4)
+            self.assertEqual(report["invalid"], 0 if menu else 4)
             if method == "hgpo":
                 wrong = dict(manifest, protocol=dict(manifest["protocol"], hgpo_mode="mean_std_norm"))
                 with self.assertRaisesRegex(ValueError, "HGPO normalization"):

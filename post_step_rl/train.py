@@ -40,7 +40,7 @@ def get_args():
     p.add_argument("--leaf-cap", type=int)
     p.add_argument("--no-backtrack", action="store_true")
     p.add_argument("--penalize-unexecutable", action="store_true",
-                   help="use ALFWorld action parsing instead of markup for trajectory penalties")
+                   help="use ALFWorld parsing or WebShop menu membership instead of markup for trajectory penalties")
     p.add_argument("--require-win", action="store_true",
                    help="withhold batch update when no completed path succeeded")
     p.add_argument("--cap-repeat", action="store_true",
@@ -68,8 +68,8 @@ def get_args():
         p.error("checkpoint index outside schedule")
     if args.require_win and (args.mode != "batch" or args.webshop):
         p.error("require-win needs ALFWorld batch mode")
-    if args.penalize_unexecutable and (args.webshop or args.mode not in ("grpo", "hgpo")):
-        p.error("executable penalty requires ALFWorld GRPO or HGPO")
+    if args.penalize_unexecutable and args.mode not in ("grpo", "hgpo"):
+        p.error("executable penalty requires GRPO or HGPO")
     if args.branch_workers and (args.webshop or args.mode in ("grpo", "hgpo")):
         p.error("branch workers require ALFWorld search")
     if args.webshop and args.react:
@@ -178,7 +178,7 @@ def main():
     if args.mode in ("grpo", "hgpo"):
         if not args.resume or json.loads((args.resume / "complete.json").read_text())["protocol"].get("exact_ties"):
             protocol["exact_ties"] = True
-        protocol.update(win_reward=10., invalid_penalty=.1, validity="executable" if args.penalize_unexecutable else "format")
+        protocol.update(win_reward=10., invalid_penalty=.1, validity=("menu" if args.webshop else "executable") if args.penalize_unexecutable else "format")
     if args.mode == "hgpo":
         protocol["hgpo_mode"] = "mean_norm" if args.webshop else "mean_std_norm"
     protocol["model_config"] = (args.base / "config.json").read_text()
