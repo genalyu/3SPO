@@ -16,6 +16,28 @@ class TestTrajectory(unittest.TestCase):
                 _, adv = history_advantages([["x"]*len(f) for f in flags], [0., 0.], flags, mode=mode)
                 self.assertEqual(adv.count_nonzero(), 0)
 
+    def test_tied_cold_start(self):
+        # With a matching reference and empty Adam moments, two tied
+        # updates must preserve both BF16 parameters and FP32 masters.
+        from .master import MasterAdamW
+        from .update import finish
+        from .hgpo import history_advantages
+        flags = [[True] * 119, [True]]
+        paths = [["x"] * len(row) for row in flags]
+        for adv in (advantages([0., 0.], flags)[1],
+                    history_advantages(paths, [0., 0.], flags, mode="mean_norm")[1]):
+            p = torch.nn.Parameter(torch.zeros_like(adv, dtype=torch.bfloat16))
+            opt = MasterAdamW([p], 1e-6)
+            for _ in range(2):
+                lp = p.float() - 1
+                mask = torch.ones_like(lp, dtype=torch.bool)
+                loss = token_loss(lp, lp.detach(), torch.full_like(lp, -1), mask, adv)
+                (loss / adv.numel()).backward()
+                finish(opt)
+                opt.zero_grad()
+                self.assertEqual(p.count_nonzero().item(), 0)
+                self.assertEqual(opt.masters[0].count_nonzero().item(), 0)
+
     def test_unequal_lengths(self):
         s, a = advantages([1, 0], [[False], [True, False]])
         values = torch.tensor([1., -.1, 0.])
